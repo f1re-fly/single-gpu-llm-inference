@@ -1,0 +1,10 @@
+{
+  "target_model": "/root/bayes-tmp/models/Qwen2.5-1.5B-Instruct",
+  "draft_model": "/root/bayes-tmp/models/Qwen2.5-0.5B-Instruct",
+  "dtype": "float16",
+  "attention_backend": "sdpa",
+  "device": "cuda:0",
+  "max_new_tokens": 128,
+  "num_assistant_tokens": 4,
+  "prompts_file": "../data/smoke_prompts.json"
+}

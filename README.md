@@ -25,6 +25,37 @@
 | `requirements.txt` | 已验证环境中的核心依赖版本 |
 | `results/` | 运行生成的结果，不提交到 Git，重要结果另行备份 |
 
+## 模块化入口（待云端回归验证）
+
+原始两份脚本保持不变，继续作为参照。新增模块：
+
+- `engine/config.py`：读取和检查配置及测试输入。
+- `engine/loading.py`：加载模型、检查分词器兼容性。
+- `engine/generation.py`：统一输入准备、普通生成和完整缓存投机生成。
+- `engine/comparison.py`：逐 token 比较及历史结果检查。
+- `configs/baseline.json`：模型路径、精度、输出上限和草稿长度。
+- `data/smoke_prompts.json`：原来的三个测试输入。
+- `scripts/check_generation.py`：统一运行并保存结果。
+
+从项目根目录运行本地检查，不需要模型或 GPU：
+
+```bash
+python -m unittest discover -s tests -v
+python -m scripts.check_generation --help
+```
+
+将新文件同步到云端项目目录，在已激活的 `.venv` 中运行：
+
+```bash
+python -m scripts.check_generation --config configs/baseline.json --reference results/speculative_smoke.json --output results/check_generation.json
+```
+
+`--reference` 使用此前保存的原始结果，不要先重新运行旧脚本覆盖它。新入口检查两条生成路径是否一致，也检查输入与两条输出是否分别与历史记录一致。全部通过返回 0，有 token 差异返回 1，参数错误或运行异常返回非零。此入口不测量性能。
+
+新成员没有历史结果时，可省略 `--reference`，但只能验证普通与投机路径之间的一致性，不能证明重构前后相同。结果包括配置、软件版本、GPU 型号、token 序列和首个差异位置。
+
+提示词文件路径相对配置文件解析；当前模型路径为云端绝对路径。输出路径相对运行目录。当前配置固定单卡 FP16、SDPA、greedy、完整缓存；B 的压缩策略尚未接入。
+
 ## 开发和运行位置
 
 本地代码目录：`C:\Users\28343\Desktop\llm-project`。
@@ -60,9 +91,9 @@ python speculative_smoke.py
 2. 推理引擎、缓存、基线、预测器、控制器、重建、验证、实验和测量模块分别由对应负责人维护。
 3. 模块接口和日志字段共同约定；需要改接口时先与调用方确认。
 4. 每次提交包含一项可检查的改动，并说明运行方式及测试结果。GPU 测试由小组安排时段。
-5. 主分支保留可运行版本。共享远程仓库尚未配置，建立后再推送；本地 Git 本身不是异地备份。
+5. 主分支保留可运行版本。共享仓库为 https://github.com/f1re-fly/single-gpu-llm-inference 。开发改动先保存在独立分支，云端验证后再合入主分支。本地尚未推送的提交不属于远程备份。
 6. 平台提示停止任务后缓存盘可能在 4 天后清理，代码和重要结果须另行备份。
 
 ## 下一项开发任务
 
-成员 1 将重复的模型加载和生成逻辑拆成函数，抽出配置，保留原脚本作为参照；成员 9 在云端验证重构后三个样例仍通过。随后接入固定预算缓存及可靠计时，不把基础联调结果当成加速结论。
+先在云端验证模块化入口与历史三个样例一致，再合入主分支。随后接入固定预算缓存及可靠计时，不把基础联调结果当成加速结论。
