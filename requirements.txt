@@ -1,0 +1,6 @@
+# Install in the verified cloud environment with PyTorch 2.5.1+cu124 already present.
+# This is a list of core dependencies, not a full environment lock file.
+torch==2.5.1
+transformers==4.51.3
+accelerate==1.6.0
+safetensors==0.5.3
