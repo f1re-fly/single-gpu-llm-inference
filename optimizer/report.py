@@ -1,0 +1,83 @@
+"""Dependency-free report; only complete, correct, paired measurements qualify."""
+
+import csv
+import html
+import json
+import statistics
+from pathlib import Path
+
+from optimizer.experiments import read_json, save_json
+
+
+def summarize(output):
+    output = Path(output)
+    manifest = read_json(output / "manifest.json")
+    records = [read_json(p) for p in sorted((output / "records" / "benchmark").glob("*.json"))]
+    if not records:
+        raise ValueError("No benchmark results found")
+    if any(r["fingerprint"] != manifest["fingerprint"] or r["profiled"] for r in records):
+        raise ValueError("Mixed or profiled benchmark results")
+    groups = {}
+    for record in records:
+        groups.setdefault(record["method"], []).append(record)
+    baseline = {(r["id"], r["repeat"]): r for r in groups.get("ordinary", [])}
+    fixed = {(r["id"], r["repeat"]): r for r in groups.get("fixed", [])}
+    expected = {(sample, repeat) for sample in manifest["test_ids"]
+                for repeat in range(manifest["suite"]["repeats"])}
+    required_methods = {"ordinary", "builtin_fixed", "builtin_dynamic", "manual_full", "fixed",
+                        "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost"}
+    complete = set(groups) == required_methods and all(
+        len(values) == len(expected) and {(r["id"], r["repeat"]) for r in values} == expected
+        and all(r["correct"] for r in values) for values in groups.values())
+    rows = []
+    for method, values in sorted(groups.items()):
+        valid = [r for r in values if r["correct"] and (r["id"], r["repeat"]) in baseline
+                 and baseline[(r["id"], r["repeat"])]["correct"]]
+        seconds = sum(r["seconds"] for r in valid)
+        base_seconds = sum(baseline[(r["id"], r["repeat"])]["seconds"] for r in valid)
+        round_rows = [v for r in values for v in r["rounds"]]
+        proposed = sum(r["candidate_tokens"] for r in round_rows)
+        fixed_pairs = [r for r in valid if (r["id"], r["repeat"]) in fixed
+                       and fixed[(r["id"], r["repeat"])]["correct"]]
+        fixed_seconds = sum(r["seconds"] for r in fixed_pairs)
+        rows.append({"method": method, "runs": len(values), "correct_runs": sum(r["correct"] for r in values),
+                     "paired_runs": len(valid), "speedup_vs_ordinary": base_seconds / seconds if seconds else None,
+                     "speedup_vs_dev_best_fixed": sum(fixed[(r["id"], r["repeat"])]["seconds"] for r in fixed_pairs) / fixed_seconds if fixed_seconds else None,
+                     "tokens_per_second": sum(r["output_tokens"] for r in valid) / seconds if seconds else None,
+                     "mean_seconds": statistics.mean(r["seconds"] for r in values),
+                     "max_peak_GiB": max(r["peak_allocated_bytes"] for r in values) / 2**30,
+                     "acceptance": sum(r["accepted_tokens"] for r in round_rows) / proposed if proposed else None,
+                     "rebuilds": sum(r["rebuilt"] for r in round_rows),
+                     "switch_failures": sum(not r["switch_success"] for r in round_rows),
+                     "switch_ms": sum(r["switch_ms"] for r in round_rows),
+                     "control_ms": sum(r["control_ms"] for r in round_rows)})
+    save_json(output / "summary.json", rows)
+    with (output / "summary.csv").open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader(); writer.writerows(rows)
+    per_prompt = []
+    for method, values in sorted(groups.items()):
+        for sample in sorted({r["id"] for r in values}):
+            chosen = [r for r in values if r["id"] == sample]
+            times = [r["seconds"] for r in chosen]
+            per_prompt.append({"method": method, "id": sample, "runs": len(times),
+                               "mean_seconds": statistics.mean(times),
+                               "stdev_seconds": statistics.stdev(times) if len(times) > 1 else 0,
+                               "correct": all(r["correct"] for r in chosen)})
+    save_json(output / "per_prompt.json", per_prompt)
+    save_json(output / "completion.json", {"complete": complete, "expected_runs_per_method": len(expected),
+                                          "expected_methods": sorted(required_methods)})
+    headers = list(rows[0])
+    cells = lambda row: "".join(f"<td>{html.escape(format(row[h], '.3f') if isinstance(row[h], float) else str(row[h]))}</td>" for h in headers)
+    body = "".join(f"<tr>{cells(row)}</tr>" for row in rows)
+    document = f'''<!doctype html><html lang="zh"><meta charset="utf-8"><title>单卡推理实验结果</title>
+<style>body{{font:16px system-ui;margin:32px;color:#172033}}table{{border-collapse:collapse;font-size:14px}}td,th{{border:1px solid #ccd5df;padding:10px}}th{{background:#eef3f8}}p{{max-width:1000px;line-height:1.6}}.scroll{{overflow:auto}}</style>
+<h1>单卡推理实验结果</h1><p><strong>状态：{'全部实验完成且输出一致' if complete else '未完成或存在失败：不能作为最终结论'}</strong></p><p>加速比 = 相同输入与重复编号下对照方法总耗时 / 当前方法总耗时；大于 1 才表示加速。仅纳入 token 完全一致的配对结果。固定参数对照仅根据 dev 选择。</p>
+<p>计时包括预填充、草稿生成、目标校验、控制和重建，不包括模型加载与分词。所有方法均同时驻留两个模型，因此这里的普通解码显存不能代表仅加载目标模型的最低显存。草稿缓存压缩不降低目标缓存，完整预填充和重建也可能增加峰值。</p>
+<p>随附数据是小型合成诊断集。dev 与 test 内容分开，但模板相同；只能证明该工作负载下的行为，不能证明跨领域泛化。逐输入重复波动见 per_prompt.json；首 token 延迟、能耗和并发吞吐没有测量。</p>
+<div class="scroll"><table><tr>{''.join('<th>'+h+'</th>' for h in headers)}</tr>{body}</table></div>
+<p>GPU：{html.escape(manifest['gpu'])}；PyTorch：{html.escape(manifest['torch'])}；Transformers：{html.escape(manifest['transformers'])}</p>
+<p>原始记录保存在 records/benchmark，每轮包含缓存预算、接受数量、切换成本和决策原因。若 joint 没有切换，应如实报告策略保持原配置。</p></html>'''
+    (output / "report.html").write_text(document, encoding="utf-8")
+    print(f"Report: {output / 'report.html'}", flush=True)
+    return rows

@@ -1,0 +1,240 @@
+"""Reproducible experiment runner. CPU imports do not require model packages."""
+
+import dataclasses
+import hashlib
+import json
+import platform
+import statistics
+import time
+from pathlib import Path
+
+from engine.config import load_config
+from engine.generation import generate, prepare_inputs
+from optimizer.policy import CostTable, Policy, bucket
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def save_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def load_suite(path):
+    path = Path(path).resolve()
+    suite = read_json(path)
+    for key in ("max_new_tokens", "repeats", "warmups", "horizon", "hold_rounds"):
+        if type(suite[key]) is not int or suite[key] <= 0:
+            raise ValueError(f"{key} must be positive")
+    for key in ("budgets", "ks"):
+        if not suite[key] or len(set(suite[key])) != len(suite[key]):
+            raise ValueError(f"{key} must be nonempty and unique")
+        if any(type(n) is not int or n <= 0 for n in suite[key]):
+            raise ValueError(f"{key} must contain positive integers")
+    if not 0 <= suite["min_gain"] < 1 or not 0 <= suite["sinks"] <= min(suite["budgets"]):
+        raise ValueError("Invalid controller margin or sink count")
+    config, _ = load_config(path.parent / suite["inference_config"])
+    config = dataclasses.replace(config, max_new_tokens=suite["max_new_tokens"])
+    data_path = path.parent / suite["dataset"]
+    records = [json.loads(line) for line in data_path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    ids, prompts, splits = set(), set(), set()
+    for row in records:
+        if not isinstance(row.get("id"), str) or not row["id"] or row["id"] in ids:
+            raise ValueError("Dataset IDs must be unique nonempty strings")
+        prompt = row.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip() or prompt in prompts:
+            raise ValueError("Duplicate or empty prompt across dataset splits")
+        if row.get("split") not in {"dev", "test"}:
+            raise ValueError("Dataset split must be dev or test")
+        ids.add(row["id"]); prompts.add(prompt); splits.add(row["split"])
+    if splits != {"dev", "test"}:
+        raise ValueError("Both development and held-out test data are required")
+    return suite, config, records
+
+
+def fingerprint(suite, config, records, root):
+    sources = {}
+    for directory in ("engine", "optimizer"):
+        for path in sorted((root / directory).glob("*.py")):
+            sources[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    sources["run_project.py"] = hashlib.sha256((root / "run_project.py").read_bytes()).hexdigest()
+    return digest({"suite": suite, "config": dataclasses.asdict(config), "data": records, "sources": sources})
+
+
+class Experiment:
+    def __init__(self, suite, config, records, root, output):
+        import torch
+        import transformers
+        from engine.loading import load_runtime
+        if transformers.__version__ != "4.51.3":
+            raise RuntimeError("Sparse cache adapter requires the pinned transformers==4.51.3")
+        self.suite, self.config, self.records = suite, config, records
+        self.output = Path(output)
+        self.identity = fingerprint(suite, config, records, root)
+        model_files = {}
+        for name, folder in (("target", config.target_model), ("draft", config.draft_model)):
+            model_files[name] = {}
+            for filename in ("config.json", "generation_config.json", "tokenizer_config.json"):
+                model_files[name][filename] = hashlib.sha256((Path(folder) / filename).read_bytes()).hexdigest()
+        self.metadata = {"fingerprint": self.identity, "torch": torch.__version__,
+                         "transformers": transformers.__version__, "python": platform.python_version(),
+                         "gpu": torch.cuda.get_device_name(0), "cuda": torch.version.cuda,
+                         "config": dataclasses.asdict(config), "suite": suite,
+                         "test_ids": [r["id"] for r in records if r["split"] == "test"],
+                         "model_configuration_hashes": model_files,
+                         "memory_protocol": "Both models resident for every method; peak allocated, not reserved",
+                         "timing_protocol": "Synchronized generation wall time, includes prefill and control, excludes loading/tokenization",
+                         "data_note": "Bundled synthetic diagnostic suite; not a general benchmark"}
+        manifest = self.output / "manifest.json"
+        if manifest.exists() and read_json(manifest) != self.metadata:
+            raise ValueError("Existing output belongs to different code/config/data/environment. Use a new --output.")
+        save_json(manifest, self.metadata)
+        self.runtime = load_runtime(config)
+        self.table = None
+        self.best = None
+
+    def execute(self, inputs, method, B=None, k=4, profile=False):
+        import torch
+        from optimizer.generation import run, synchronize
+        config = dataclasses.replace(self.config, num_assistant_tokens=k)
+        synchronize(self.runtime.device)
+        torch.cuda.reset_peak_memory_stats()
+        before = torch.cuda.memory_allocated()
+        started = time.perf_counter()
+        rounds = []
+        if method in {"ordinary", "builtin_fixed"}:
+            tokens = generate(self.runtime, inputs, config, assisted=method != "ordinary")
+        elif method == "builtin_dynamic":
+            draft_config = self.runtime.draft.generation_config
+            draft_config.num_assistant_tokens = k
+            draft_config.num_assistant_tokens_schedule = "constant"
+            draft_config.assistant_confidence_threshold = 0.4
+            with torch.inference_mode():
+                output = self.runtime.target.generate(
+                    **inputs, assistant_model=self.runtime.draft, max_new_tokens=config.max_new_tokens,
+                    do_sample=False, temperature=None, top_p=None, top_k=None, use_cache=True,
+                    pad_token_id=self.runtime.tokenizer.pad_token_id)
+            tokens = output[0, inputs["input_ids"].shape[1]:].tolist()
+            del output
+        else:
+            policy = Policy("fixed" if method in {"fixed", "manual_full", "switch_check"} else method, B, k,
+                            self.suite["budgets"], self.suite["ks"], self.table,
+                            self.suite["hold_rounds"], self.suite["min_gain"], self.suite["horizon"])
+            if method == "switch_check":
+                policy.decide = lambda state: (
+                    self.suite["budgets"][state["round_index"] % len(self.suite["budgets"])],
+                    k, "forced switch for correctness validation")
+            result = run(self.runtime, inputs, config, policy, profile=profile, sinks=self.suite["sinks"])
+            tokens, rounds = result.token_ids, result.rounds
+        synchronize(self.runtime.device)
+        elapsed = time.perf_counter() - started
+        return {"tokens": tokens, "rounds": rounds, "seconds": elapsed,
+                "output_tokens": len(tokens), "tokens_per_second": len(tokens) / elapsed,
+                "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "resident_bytes": before,
+                "method": method, "B": B, "k": k, "profiled": profile}
+
+    def measurement(self, row, method, B, k, repeat, phase, profile=False):
+        key = digest([row["id"], method, B, k, repeat, phase])[:24]
+        path = self.output / "records" / phase / f"{key}.json"
+        if path.exists():
+            record = read_json(path)
+            if record["fingerprint"] != self.identity:
+                raise ValueError("Record fingerprint mismatch")
+            if not record["correct"]:
+                raise RuntimeError(f"Previous correctness failure: {path}. Fix the cause and use a new output directory.")
+            return record
+        inputs = prepare_inputs(self.runtime, row["prompt"])
+        reference = self.execute(inputs, "ordinary")["tokens"]
+        for _ in range(self.suite["warmups"]):
+            self.execute(inputs, method, B, k)
+        print(f"[{phase}] {row['id']} {method} B={B} k={k} repeat={repeat}", flush=True)
+        result = self.execute(inputs, method, B, k, profile)
+        record = {**result, "id": row["id"], "split": row["split"], "task": row.get("task", "unknown"),
+                  "input_tokens": inputs["input_ids"].shape[1], "repeat": repeat,
+                  "phase": phase, "fingerprint": self.identity,
+                  "correct": result["tokens"] == reference, "reference_tokens": reference}
+        save_json(path, record)
+        if not record["correct"]:
+            raise RuntimeError(f"Token mismatch saved at {path}; do not report this run as an acceleration")
+        return record
+
+    def smoke(self):
+        dev = [r for r in self.records if r["split"] == "dev"]
+        selected = [min(dev, key=lambda r: len(r["prompt"])), max(dev, key=lambda r: len(r["prompt"]))]
+        for row in selected:
+            for B in (None, *self.suite["budgets"]):
+                for k in self.suite["ks"]:
+                    self.measurement(row, "fixed", B, k, 0, "smoke")
+            self.measurement(row, "switch_check", self.suite["budgets"][0],
+                             max(self.suite["ks"]), 0, "smoke")
+
+    def calibrate(self):
+        from optimizer.cache import DraftCache, switch_budget
+        from optimizer.generation import synchronize
+        dev = [r for r in self.records if r["split"] == "dev"]
+        measurements, timings = [], {}
+        for row in dev:
+            for B in self.suite["budgets"]:
+                for k in self.suite["ks"]:
+                    diagnostic = self.measurement(row, "fixed", B, k, 0, "calibration", profile=True)
+                    measurements.append(diagnostic)
+                    # Do not select the winning fixed setup using profiling overhead.
+                    for repeat in range(self.suite["repeats"]):
+                        result = self.measurement(row, "fixed", B, k, repeat, "selection")
+                        timings.setdefault((B, k), []).append(result["seconds"])
+        switches = []
+        for row in dev:
+            inputs = prepare_inputs(self.runtime, row["prompt"])
+            confirmed = inputs["input_ids"][0].tolist()
+            for old in self.suite["budgets"]:
+                for new in self.suite["budgets"]:
+                    if old == new:
+                        continue
+                    samples = []
+                    for _ in range(self.suite["repeats"]):
+                        session = DraftCache(self.runtime.draft, old, self.suite["sinks"])
+                        session.prefill(confirmed)
+                        synchronize(self.runtime.device)
+                        started = time.perf_counter()
+                        replacement, _ = switch_budget(session, confirmed, new)
+                        synchronize(self.runtime.device)
+                        samples.append((time.perf_counter() - started) * 1000)
+                        del replacement, session
+                    switches.append({"old_B": old, "new_B": new, "bucket": bucket(len(confirmed)),
+                                     "switch_ms": statistics.median(samples)})
+        self.table = CostTable.fit(measurements, switches, {"fingerprint": self.identity, "fit_split": "dev"})
+        self.best = min(timings, key=lambda pair: sum(timings[pair]))
+        save_json(self.output / "calibration.json", {"table": self.table.to_dict(), "best_fixed": self.best})
+
+    def load_calibration(self):
+        data = read_json(self.output / "calibration.json")
+        table = data["table"]
+        if table["metadata"]["fingerprint"] != self.identity:
+            raise ValueError("Calibration fingerprint mismatch")
+        self.table = CostTable(**table)
+        self.best = tuple(data["best_fixed"])
+
+    def benchmark(self):
+        if self.table is None:
+            self.load_calibration()
+        B, k = self.best
+        methods = ["ordinary", "builtin_fixed", "builtin_dynamic", "manual_full", "fixed",
+                   "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost"]
+        for repeat in range(self.suite["repeats"]):
+            for row in (r for r in self.records if r["split"] == "test"):
+                # Rotate and reverse order to reduce systematic thermal/order bias.
+                order = methods[repeat % len(methods):] + methods[:repeat % len(methods)]
+                if repeat % 2:
+                    order = order[::-1]
+                for method in order:
+                    self.measurement(row, method, None if method == "manual_full" else B,
+                                     k, repeat, "benchmark")

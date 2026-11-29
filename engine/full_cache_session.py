@@ -65,7 +65,8 @@ class FullCacheSession:
         pending = torch.tensor([sequence[cached:]], dtype=torch.long, device=self.device)
         with torch.inference_mode():
             output = self.model(input_ids=pending, past_key_values=self.cache,
-                                use_cache=True, return_dict=True)
+                                use_cache=True, return_dict=True,
+                                logits_to_keep=len(candidates) + 1)
             self.cache = output.past_key_values
             self.processed_ids = sequence
             # The final prompt position predicts candidate 0; the final candidate
