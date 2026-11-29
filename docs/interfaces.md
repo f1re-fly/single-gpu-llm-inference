@@ -1,5 +1,7 @@
 # 模块接口约定 v0.1
 
+> 历史设计提案。当前可调用实现见 `optimizer/cache.py`、`optimizer/policy.py`、`optimizer/generation.py`；旧提案中的接口名称不保证已按原名实现。运行说明见 [FINAL_GUIDE](FINAL_GUIDE.md)。
+
 状态：供全组对齐的提案。下文明确区分现有函数和拟实现接口；未实现的接口不能直接调用。第一批开发优先按这些语义提供模拟实现或独立测试，再接入主流程。
 
 ## 1. 现有可运行接口
