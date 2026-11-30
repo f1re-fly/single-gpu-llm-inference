@@ -16,7 +16,7 @@ def keep_indices(positions, budget, sinks=4):
 
 
 class DraftCache:
-    def __init__(self, model, budget=None, sinks=4):
+    def __init__(self, model, budget=None, sinks=4, *, selector=None):
         from transformers import DynamicCache
         if budget is not None and (type(budget) is not int or budget <= 0):
             raise ValueError("Invalid cache budget")
@@ -30,6 +30,8 @@ class DraftCache:
         self.processed_ids = []
         self.positions = []
         self.budget, self.sinks = budget, sinks
+        self.selector = selector
+        self.anchors = frozenset()
 
     @property
     def cached_length(self):
@@ -55,11 +57,16 @@ class DraftCache:
         self.processed_ids = self.processed_ids[:logical_length]
 
     def prune(self):
-        self._select(keep_indices(self.positions, self.budget, self.sinks))
+        if self.anchors and self.budget is not None and len(self.positions) > self.budget:
+            from optimizer.query_history import retained_indices
+            self._select(retained_indices(self.positions, self.budget, self.sinks, self.anchors))
+        else:
+            self._select(keep_indices(self.positions, self.budget, self.sinks))
 
     def stats(self):
         tensors = self.cache.key_cache + self.cache.value_cache
-        return {"retained_positions": len(self.positions),
+        return {**({"planned_history_positions": len(self.anchors)} if self.selector else {}),
+                "retained_positions": len(self.positions),
                 "processed_tokens": self.cached_length,
                 "draft_kv_bytes": sum(t.numel() * t.element_size() for t in tensors)}
 
@@ -94,6 +101,8 @@ class DraftCache:
     def prefill(self, confirmed):
         # Leave the last confirmed token pending, as required by predict().
         prefix = list(confirmed[:-1])
+        if self.selector is not None:
+            self.anchors = self.selector.plan(prefix, self.budget, self.sinks)
         if prefix:
             self._forward(prefix)
         self.prune()
@@ -114,6 +123,8 @@ def switch_budget(session, confirmed, budget):
     """Rebuild on expansion; old state remains valid until replacement succeeds."""
     if budget == session.budget:
         return session, False
+    if session.selector is not None:
+        raise ValueError("Query-history comparison uses a fixed B; start a fresh request to change it")
     shrinking = budget is not None and (session.budget is None or budget < session.budget)
     if shrinking:
         old_budget = session.budget

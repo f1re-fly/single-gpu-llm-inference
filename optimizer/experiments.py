@@ -74,9 +74,10 @@ class Experiment:
     def __init__(self, suite, config, records, root, output):
         import torch
         import transformers
-        from engine.loading import load_runtime
+        from engine.loading import configure_numerics, load_runtime
         if transformers.__version__ != "4.51.3":
             raise RuntimeError("Sparse cache adapter requires the pinned transformers==4.51.3")
+        configure_numerics(config)
         self.suite, self.config, self.records = suite, config, records
         self.output = Path(output)
         self.identity = fingerprint(suite, config, records, root)
@@ -89,6 +90,13 @@ class Experiment:
                          "transformers": transformers.__version__, "python": platform.python_version(),
                          "gpu": torch.cuda.get_device_name(0), "cuda": torch.version.cuda,
                          "config": dataclasses.asdict(config), "suite": suite,
+                         "precision": {"target_compute_dtype": config.target_compute_dtype,
+                                       "draft_compute_dtype": config.dtype,
+                                       "weight_loading_dtype": config.dtype,
+                                       "target_weights_promoted_from_fp16": config.target_compute_dtype == "float32",
+                                       "cuda_matmul_allow_tf32": torch.backends.cuda.matmul.allow_tf32,
+                                       "cudnn_allow_tf32": torch.backends.cudnn.allow_tf32,
+                                       "float32_matmul_precision": torch.get_float32_matmul_precision()},
                          "test_ids": [r["id"] for r in records if r["split"] == "test"],
                          "model_configuration_hashes": model_files,
                          "memory_protocol": "Both models resident for every method; peak allocated, not reserved",

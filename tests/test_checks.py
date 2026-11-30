@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from engine.comparison import compare_record, first_difference, index_reference
 from engine.config import load_config
+from engine.loading import configure_numerics
 from scripts.check_generation import main
 
 
@@ -34,6 +35,21 @@ class ComparisonTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_fp32_disables_tf32_and_fp16_does_not_change_backend(self):
+        calls = []
+        fake = SimpleNamespace(backends=SimpleNamespace(
+            cuda=SimpleNamespace(matmul=SimpleNamespace(allow_tf32=True)),
+            cudnn=SimpleNamespace(allow_tf32=True)),
+            set_float32_matmul_precision=calls.append)
+        with patch.dict("sys.modules", {"torch": fake}):
+            configure_numerics(SimpleNamespace(target_compute_dtype="float16"))
+            self.assertTrue(fake.backends.cuda.matmul.allow_tf32)
+            self.assertEqual(calls, [])
+            configure_numerics(SimpleNamespace(target_compute_dtype="float32"))
+            self.assertFalse(fake.backends.cuda.matmul.allow_tf32)
+            self.assertFalse(fake.backends.cudnn.allow_tf32)
+            self.assertEqual(calls, ["highest"])
+
     def test_project_config_preserves_prompts(self):
         root = Path(__file__).resolve().parents[1]
         config, prompts = load_config(root / "configs/baseline.json")
@@ -50,6 +66,21 @@ class ConfigTests(unittest.TestCase):
                 path.write_text(json.dumps(data), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     load_config(path)
+
+    def test_target_precision_is_explicit_and_legacy_config_stays_fp16(self):
+        root = Path(__file__).resolve().parents[1]
+        old, _ = load_config(root / "configs/baseline.json")
+        promoted, _ = load_config(root / "configs/target_fp32.json")
+        self.assertEqual(old.target_compute_dtype, "float16")
+        self.assertEqual(promoted.target_compute_dtype, "float32")
+        self.assertEqual(promoted.dtype, "float16")
+        data = json.loads((root / "configs/target_fp32.json").read_text(encoding="utf-8"))
+        data["target_compute_dtype"] = "float64"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_config(path)
 
 
 class RunnerTests(unittest.TestCase):

@@ -68,11 +68,15 @@ def summarize(output):
     save_json(output / "completion.json", {"complete": complete, "expected_runs_per_method": len(expected),
                                           "expected_methods": sorted(required_methods)})
     headers = list(rows[0])
+    precision = manifest.get("precision", {})
+    precision_label = (f"目标模型 {precision.get('target_compute_dtype', manifest['config']['dtype'])}；"
+                       f"草稿模型 {precision.get('draft_compute_dtype', manifest['config']['dtype'])}") if 'config' in manifest else "未记录精度"
     cells = lambda row: "".join(f"<td>{html.escape(format(row[h], '.3f') if isinstance(row[h], float) else str(row[h]))}</td>" for h in headers)
     body = "".join(f"<tr>{cells(row)}</tr>" for row in rows)
     document = f'''<!doctype html><html lang="zh"><meta charset="utf-8"><title>单卡推理实验结果</title>
 <style>body{{font:16px system-ui;margin:32px;color:#172033}}table{{border-collapse:collapse;font-size:14px}}td,th{{border:1px solid #ccd5df;padding:10px}}th{{background:#eef3f8}}p{{max-width:1000px;line-height:1.6}}.scroll{{overflow:auto}}</style>
 <h1>单卡推理实验结果</h1><p><strong>状态：{'全部实验完成且输出一致' if complete else '未完成或存在失败：不能作为最终结论'}</strong></p><p>加速比 = 相同输入与重复编号下对照方法总耗时 / 当前方法总耗时；大于 1 才表示加速。仅纳入 token 完全一致的配对结果。固定参数对照仅根据 dev 选择。</p>
+<p><strong>计算精度：{html.escape(precision_label)}</strong>。加速比仅适用于此精度组合；目标 FP32 结果不能解释为 FP16 部署加速。FP32 目标权重由已加载的 FP16 权重转换，未恢复原检查点的额外精度。</p>
 <p>计时包括预填充、草稿生成、目标校验、控制和重建，不包括模型加载与分词。所有方法均同时驻留两个模型，因此这里的普通解码显存不能代表仅加载目标模型的最低显存。草稿缓存压缩不降低目标缓存，完整预填充和重建也可能增加峰值。</p>
 <p>随附数据是小型合成诊断集。dev 与 test 内容分开，但模板相同；只能证明该工作负载下的行为，不能证明跨领域泛化。逐输入重复波动见 per_prompt.json；首 token 延迟、能耗和并发吞吐没有测量。</p>
 <div class="scroll"><table><tr>{''.join('<th>'+h+'</th>' for h in headers)}</tr>{body}</table></div>

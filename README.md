@@ -1,5 +1,7 @@
 # 单 GPU 自适应投机解码项目
 
+**精度对照更新：[独立目标 FP32 实验](docs/PRECISION_EXPERIMENT.md)**。开发集诊断中 FP16 为 50/54 逐 token 一致，目标 FP32 / 草稿 FP16 为 54/54；新增配置独立标定和测量，不代表 FP16 部署已获加速。
+
 **组员开工入口：[START_HERE](docs/START_HERE.md)** · [模块接口提案](docs/interfaces.md) · [九人首批任务与认领](docs/FIRST_TASKS.md)
 
 **集成交付入口：[运行说明与九人模块归属](docs/FINAL_GUIDE.md)**。包含草稿缓存裁剪、扩容重建、实测成本预测、B/k 联合控制、九种方案实验与结果报告。云端运行 `python run_project.py --mode all` 可一次完成验收和实验。

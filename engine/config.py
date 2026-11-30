@@ -15,6 +15,7 @@ class InferenceConfig:
     max_new_tokens: int
     num_assistant_tokens: int
     prompts_file: str
+    target_compute_dtype: str = "float16"
 
 
 def load_config(path):
@@ -29,7 +30,9 @@ def load_config(path):
         if type(value) is not int or value <= 0:
             raise ValueError(f"{name} must be a positive integer")
     if config.dtype != "float16":
-        raise ValueError("This baseline currently supports float16 only")
+        raise ValueError("Checkpoint loading and draft dtype must remain float16")
+    if config.target_compute_dtype not in {"float16", "float32"}:
+        raise ValueError("target_compute_dtype must be float16 or float32")
     if config.attention_backend != "sdpa":
         raise ValueError("Use sdpa to preserve the verified baseline")
     if config.device != "cuda:0":

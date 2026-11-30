@@ -13,14 +13,14 @@ def synchronize(device):
         torch.cuda.synchronize(device)
 
 
-def run(runtime, inputs, config, policy, *, profile=False, sinks=4):
+def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=None):
     import torch
     if inputs["input_ids"].shape[0] != 1 or not bool(inputs["attention_mask"].eq(1).all()):
         raise ValueError("Only unpadded single requests supported")
     confirmed = inputs["input_ids"][0].tolist()
     initial = len(confirmed)
     target = FullCacheSession(runtime.target)
-    draft = DraftCache(runtime.draft, policy.initial_B, sinks)
+    draft = DraftCache(runtime.draft, policy.initial_B, sinks, selector=selector)
     _, eos = greedy_options(runtime.target)
     eos = set(eos)
     # Full prompt prefill followed by pruning: initial peak is NOT reduced.
