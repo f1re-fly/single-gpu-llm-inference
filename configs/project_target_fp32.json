@@ -1,0 +1,13 @@
+{
+  "inference_config": "target_fp32.json",
+  "budgets": [128, 512],
+  "ks": [2, 4],
+  "max_new_tokens": 64,
+  "repeats": 3,
+  "warmups": 1,
+  "sinks": 4,
+  "hold_rounds": 8,
+  "min_gain": 0.05,
+  "horizon": 32,
+  "dataset": "../data/project_prompts.jsonl"
+}
