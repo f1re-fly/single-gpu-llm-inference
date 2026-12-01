@@ -44,6 +44,32 @@ class PolicyTests(unittest.TestCase):
         state = {"B": 128, "k": 2, "remaining": 64, "context_tokens": 300, "round_index": 10}
         self.assertEqual(policy.decide(state)[:2], (128, 2))
 
+    def test_dynamic_k_does_not_change_B(self):
+        table = CostTable([{"B": 128, "k": 2, "bucket": 8, "ms_per_token": 10},
+                           {"B": 128, "k": 4, "bucket": 8, "ms_per_token": 4},
+                           {"B": 512, "k": 2, "bucket": 8, "ms_per_token": 1},
+                           {"B": 512, "k": 4, "bucket": 8, "ms_per_token": 1}],
+                          [{"old_B": 128, "new_B": 512, "bucket": 8, "switch_ms": 1}])
+        policy = Policy("dynamic_k", 128, 2, [128, 512], [2, 4], table)
+        state = {"B": 128, "k": 2, "remaining": 64, "context_tokens": 300, "round_index": 10}
+        self.assertEqual(policy.decide(state)[:2], (128, 4))
+        # k may change every round, including during the B hold interval.
+        state["round_index"] = 0
+        self.assertEqual(policy.decide(state)[:2], (128, 4))
+
+    def test_dynamic_b_does_not_change_k_and_respects_hold(self):
+        table = CostTable([{"B": 128, "k": 2, "bucket": 8, "ms_per_token": 10},
+                           {"B": 128, "k": 4, "bucket": 8, "ms_per_token": 1},
+                           {"B": 512, "k": 2, "bucket": 8, "ms_per_token": 5},
+                           {"B": 512, "k": 4, "bucket": 8, "ms_per_token": 1}],
+                          [{"old_B": 128, "new_B": 512, "bucket": 8, "switch_ms": 100}])
+        policy = Policy("dynamic_b", 128, 2, [128, 512], [2, 4], table)
+        state = {"B": 128, "k": 2, "remaining": 64, "context_tokens": 300, "round_index": 10}
+        self.assertEqual(policy.decide(state)[:2], (512, 2))
+        # Default hold_rounds=8 blocks a B change when last_switch is still 0.
+        state["round_index"] = 0
+        self.assertEqual(policy.decide(state)[:2], (128, 2))
+
     def test_test_split_never_fits_predictor(self):
         with self.assertRaises(ValueError):
             CostTable.fit([{"split": "test", "rounds": []}], [], {})
