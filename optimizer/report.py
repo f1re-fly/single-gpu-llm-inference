@@ -47,6 +47,10 @@ def summarize(output):
                      "mean_seconds": statistics.mean(r["seconds"] for r in values),
                      "max_peak_GiB": max(r["peak_allocated_bytes"] for r in values) / 2**30,
                      "acceptance": sum(r["accepted_tokens"] for r in round_rows) / proposed if proposed else None,
+                     "mean_draft_kv_bytes": (statistics.mean(r["draft_kv_bytes"] for r in round_rows)
+                                              if round_rows and all("draft_kv_bytes" in r for r in round_rows) else None),
+                     "max_draft_kv_bytes": (max(r["draft_kv_bytes"] for r in round_rows)
+                                            if round_rows and all("draft_kv_bytes" in r for r in round_rows) else None),
                      "rebuilds": sum(r["rebuilt"] for r in round_rows),
                      "switch_failures": sum(not r["switch_success"] for r in round_rows),
                      "switch_ms": sum(r["switch_ms"] for r in round_rows),
