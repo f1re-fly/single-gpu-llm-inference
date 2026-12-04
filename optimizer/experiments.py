@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from engine.config import load_config
+from engine.comparison import first_difference
 from engine.generation import generate, prepare_inputs
 from optimizer.policy import CostTable, Policy, bucket
 
@@ -40,7 +41,8 @@ def load_suite(path):
             raise ValueError(f"{key} must be nonempty and unique")
         if any(type(n) is not int or n <= 0 for n in suite[key]):
             raise ValueError(f"{key} must contain positive integers")
-    if not 0 <= suite["min_gain"] < 1 or not 0 <= suite["sinks"] <= min(suite["budgets"]):
+    if (not 0 <= suite["min_gain"] < 1 or type(suite["sinks"]) is not int
+            or not 0 <= suite["sinks"] <= min(suite["budgets"])):
         raise ValueError("Invalid controller margin or sink count")
     config, _ = load_config(path.parent / suite["inference_config"])
     config = dataclasses.replace(config, max_new_tokens=suite["max_new_tokens"])
@@ -169,7 +171,8 @@ class Experiment:
         record = {**result, "id": row["id"], "split": row["split"], "task": row.get("task", "unknown"),
                   "input_tokens": inputs["input_ids"].shape[1], "repeat": repeat,
                   "phase": phase, "fingerprint": self.identity,
-                  "correct": result["tokens"] == reference, "reference_tokens": reference}
+                  "correct": result["tokens"] == reference, "reference_tokens": reference,
+                  "first_difference": first_difference(reference, result["tokens"])}
         save_json(path, record)
         if not record["correct"]:
             raise RuntimeError(f"Token mismatch saved at {path}; do not report this run as an acceleration")

@@ -92,10 +92,10 @@ def generate_manual(runtime, inputs, config, *, k=None):
     from engine.speculation import run_speculative
 
     ids = inputs["input_ids"]
-    if ids.ndim != 2 or ids.shape[0] != 1:
+    if ids.ndim != 2 or ids.shape[0] != 1 or ids.shape[1] == 0:
         raise ValueError("Only batch size 1 is supported")
     mask = inputs.get("attention_mask")
-    if mask is not None and not bool(mask.eq(1).all().item()):
+    if mask is not None and (mask.shape != ids.shape or not bool(mask.eq(1).all().item())):
         raise ValueError("Padded inputs are not supported by this prototype")
     _, eos = greedy_options(runtime.target)
     return run_speculative(

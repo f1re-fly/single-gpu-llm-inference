@@ -29,7 +29,34 @@
 
 当前缓存是连续前缀，因此通过长度找到待计算 token。全部候选接受后，草稿缓存可能比目标缓存少一个位置；下一轮会补算所有尚未处理的确认 token，不能只无条件输入最后一个 token。
 
-**成员 2 接入稀疏缓存前必须扩展 session 的逻辑位置表示。** 稀疏历史的保留数不是已处理前缀长度，不能直接把裁剪后的 `get_seq_length()` 用作完整序列切片偏移。成员 6 的预算重建和成员 5 的策略回调目前未接入；需要与成员 1 一起确定每轮确认边界。
+**稀疏缓存必须区分逻辑位置和物理保留数。** 不能直接把裁剪后的 `get_seq_length()` 用作完整序列切片偏移。当前集成循环位于 `optimizer/generation.py`，已调用策略和预算切换接口；本页的 `run_speculative` 仍是固定 k、完整缓存参照路径。
+
+## 任务一：统一生成入口与接入边界
+
+`engine.generation.generate_request(runtime, inputs, config, *, mode="ordinary", policy=None, profile=False, sinks=4, selector=None)`
+提供四种路径：`ordinary` 普通解码、`builtin` 内置投机、`manual` 自定义完整缓存、`adaptive` 自定义缓存与策略集成。
+adaptive 必须传入 policy；其他路径不接收 policy。已有低层入口保留，供实验代码继续使用。
+
+统一返回字典包含 `text`、`token_ids`、`rounds`、`stop_reason` 和 `mode`。
+text 使用 tokenizer 解码并隐藏特殊 token，token_ids 保留实际输出（包括 EOS）。普通及内置路径的 rounds 为空，因为库内没有公开本项目所需的逐轮事件；不能将空列表解释为零轮生成。
+自定义路径记录候选、接受和输出数量及 token，目标缓存长度；集成路径还记录预算、决策原因和切换结果。缓存维护、策略和切换的内部算法继续由对应模块负责。
+
+每轮边界：读取已确认前缀 → 策略决策及预算切换 → 草稿候选 → 目标验证 → 提交 → 回退 → 草稿裁剪 → 记录事件。
+最后输出的 token 可以尚未计算 KV；下轮须补算缺失的确认前缀。目标模型始终保留完整历史，草稿的物理保留数不能用来推导目标回退位置。
+
+本地补充测试覆盖连续零接受后的缓存内容、草稿 EOS 被目标拒绝后的继续生成、统一入口路由与事件保留。它们用于验证控制流，不替代真实模型测试。
+
+### 待执行的真实模型验收
+
+在配置模型路径和 GPU 环境后运行，FP16 和目标 FP32 的记录分别保存：
+
+```bash
+python -m unittest discover -s tests -v
+python -m scripts.check_manual_generation --config configs/baseline.json --k 1 4 8 --output results/task1_fp16.json
+python -m scripts.check_manual_generation --config configs/target_fp32.json --k 1 4 8 --output results/task1_target_fp32.json
+```
+
+检查结果文件的 status、每个样例的 first_differences、输入输出 token 和 rounds；有差异保存现场，不按语义相似判通过。还需用长输入、短输出上限和自然 EOS 样例补充验证。集成缓存与切换的 GPU 验收按 FINAL_GUIDE 单独执行。记录代码提交、环境、精度与配置，不能把本地跳过的张量测试记作通过。
 
 ## 云端检查
 

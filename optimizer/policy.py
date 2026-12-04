@@ -29,8 +29,9 @@ class CostTable:
         if not candidates:
             return None  # No free, unmeasured expansion assumption.
         nearest = min(abs(bucket(context) - r["bucket"]) for r in candidates)
-        return statistics.median(r["switch_ms"] for r in candidates
+        cost = statistics.median(r["switch_ms"] for r in candidates
                                  if abs(bucket(context) - r["bucket"]) == nearest)
+        return cost if math.isfinite(cost) and cost >= 0 else None
 
     def to_dict(self):
         return {"rows": self.rows, "switches": self.switches, "metadata": self.metadata}
@@ -58,6 +59,10 @@ class Policy:
                  hold_rounds=8, min_gain=0.05, horizon=32):
         if mode not in {"fixed", "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost"}:
             raise ValueError("Unknown policy")
+        if (type(hold_rounds) is not int or hold_rounds < 0
+                or type(horizon) is not int or horizon <= 0
+                or not math.isfinite(min_gain) or not 0 <= min_gain < 1):
+            raise ValueError("Invalid controller hold, horizon or gain")
         self.mode, self.initial_B, self.initial_k = mode, initial_B, initial_k
         self.budgets, self.ks, self.table = budgets, ks, table or CostTable()
         self.hold_rounds, self.min_gain, self.horizon = hold_rounds, min_gain, horizon

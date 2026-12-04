@@ -15,8 +15,13 @@ def synchronize(device):
 
 def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=None):
     import torch
-    if inputs["input_ids"].shape[0] != 1 or not bool(inputs["attention_mask"].eq(1).all()):
+    ids = inputs["input_ids"]
+    mask = inputs.get("attention_mask")
+    if (ids.ndim != 2 or ids.shape[0] != 1 or ids.shape[1] == 0
+            or (mask is not None and (mask.shape != ids.shape or not bool(mask.eq(1).all())))):
         raise ValueError("Only unpadded single requests supported")
+    if type(config.max_new_tokens) is not int or config.max_new_tokens <= 0:
+        raise ValueError("max_new_tokens must be a positive integer")
     confirmed = inputs["input_ids"][0].tolist()
     initial = len(confirmed)
     target = FullCacheSession(runtime.target)
@@ -35,6 +40,8 @@ def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=Non
                  "context_tokens": len(confirmed),
                  "remaining": config.max_new_tokens - (len(confirmed) - initial)}
         B, k, reason = policy.decide(state)
+        if type(k) is not int or k <= 0:
+            raise ValueError("Policy k must be a positive integer")
         controlled = time.perf_counter()
         old_B = draft.budget
         switch_ms, success, rebuild = 0.0, True, False
@@ -70,6 +77,8 @@ def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=Non
             "requested_B": B, "applied_B": draft.budget, "k": k,
             "candidate_tokens": len(candidates), "accepted_tokens": committed.accepted,
             "emitted_tokens": len(committed.tokens), "emitted_token_ids": committed.tokens,
+            "candidate_token_ids": candidates,
+            "target_cache_tokens": target.cached_length,
             "control_ms": (controlled - started) * 1000,
             "switch_ms": switch_ms, "switch_success": success, "rebuilt": rebuild,
             "decision_reason": reason,

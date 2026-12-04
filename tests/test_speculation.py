@@ -64,6 +64,20 @@ class CommitTests(unittest.TestCase):
 
 
 class LoopTests(unittest.TestCase):
+    def test_repeated_zero_acceptance_rolls_back_rejected_history(self):
+        target, draft = FakeSession(lambda _: 2), FakeSession(lambda _: 7)
+        result = run_speculative([1], target, draft, max_new_tokens=9, k=4, eos_ids=set())
+        self.assertEqual(result.token_ids, [2] * 9)
+        self.assertTrue(all(r["accepted_tokens"] == 0 for r in result.rounds))
+        self.assertNotIn(7, target.processed)
+        self.assertNotIn(7, draft.processed)
+
+    def test_draft_eos_rejected_by_target_does_not_stop_request(self):
+        result = run_speculative([1], FakeSession(lambda _: 2), FakeSession(lambda _: 9),
+                                 max_new_tokens=5, k=4, eos_ids={9})
+        self.assertEqual(result.token_ids, [2] * 5)
+        self.assertEqual(result.stop_reason, "length")
+
     def test_varied_drafts_match_full_history_oracle(self):
         rng = random.Random(7)
         target_fn = lambda ids: (sum((i + 1) * t for i, t in enumerate(ids)) % 29) + 1

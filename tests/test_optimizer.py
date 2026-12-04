@@ -23,6 +23,19 @@ class CacheIndexTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_invalid_switch_measurements_cannot_trigger_expansion(self):
+        state = {"B": 128, "k": 2, "remaining": 64, "context_tokens": 300, "round_index": 10}
+        for cost in (-100, float("nan"), float("inf")):
+            table = self.table(switch=cost)
+            self.assertIsNone(table.switch_cost(300, 128, 512))
+            policy = Policy("joint", 128, 2, [128, 512], [2], table)
+            self.assertEqual(policy.decide(state)[:2], (128, 2))
+
+    def test_invalid_controller_settings(self):
+        for settings in ({"horizon": 0}, {"hold_rounds": -1}, {"min_gain": float("nan")}):
+            with self.assertRaises(ValueError):
+                Policy("joint", 128, 2, [128], [2], **settings)
+
     def table(self, switch=100):
         return CostTable([{"B": 128, "k": 2, "bucket": 8, "ms_per_token": 10},
                           {"B": 512, "k": 2, "bucket": 8, "ms_per_token": 5}],
@@ -57,6 +70,25 @@ class PolicyTests(unittest.TestCase):
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_report_rejects_duplicate_and_invalid_measurements(self):
+        from optimizer.report import summarize
+        for problem in ("duplicate", "duration", "tokens"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                save_json(root / "manifest.json", {"fingerprint": "f"})
+                record = {"method": "ordinary", "id": "a", "repeat": 0,
+                          "seconds": 1, "fingerprint": "f", "profiled": False,
+                          "correct": True, "tokens": [1], "reference_tokens": [1], "output_tokens": 1}
+                if problem == "duration":
+                    record["seconds"] = 0
+                if problem == "tokens":
+                    record["reference_tokens"] = [2]
+                save_json(root / "records/benchmark/a.json", record)
+                if problem == "duplicate":
+                    save_json(root / "records/benchmark/b.json", record)
+                with self.assertRaises(ValueError):
+                    summarize(root)
+
     def test_resume_does_not_hide_previous_correctness_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             experiment = object.__new__(Experiment)
