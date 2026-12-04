@@ -10,7 +10,7 @@
 | 2 草稿缓存 | 待填写 | `feature/draft-cache` | 待认领 | 1、6 |
 | 3 基线策略 | 待填写 | `feature/baseline-policies` | 待认领 | 5、8 |
 | 4 成本预测 | 待填写 | `feature/cost-predictor` | 待认领 | 5、8 |
-| 5 联合调度 | 待填写 | `feature/joint-controller` | 待认领 | 1、4、6 |
+| 5 联合调度 | 程煜 | `feature/joint-controller` | 开发中 | 1、4、6 |
 | 6 预算重建 | 待填写 | `feature/cache-rebuild` | 待认领 | 1、2、9 |
 | 7 数据与正确性 | 待填写 | `feature/validation` | 待认领 | 1、2、8 |
 | 8 实验调度统计 | 待填写 | `feature/experiment-runner` | 待认领 | 3、7、9 |
