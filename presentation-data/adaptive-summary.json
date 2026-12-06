@@ -1,0 +1,45 @@
+{
+  "smoke": {
+    "requests": 5,
+    "proposal_rows": 36,
+    "peak_surviving_anchors": 352
+  },
+  "calibrated_routes": {
+    "short:short:1": "ordinary",
+    "long:long:1": "ordinary",
+    "long:short:1": "ordinary",
+    "short:long:1": "ordinary"
+  },
+  "test": {
+    "baseline": {
+      "exact": 16,
+      "n": 16,
+      "mean_seconds": 1.4770239470526576,
+      "speedup_vs_baseline": 1.0
+    },
+    "ordinary": {
+      "exact": 16,
+      "n": 16,
+      "mean_seconds": 1.4858054486103356,
+      "speedup_vs_baseline": 0.9940897366032065
+    },
+    "recent": {
+      "exact": 16,
+      "n": 16,
+      "mean_seconds": 2.0896173478104174,
+      "speedup_vs_baseline": 0.7068394357466169
+    },
+    "query": {
+      "exact": 16,
+      "n": 16,
+      "mean_seconds": 2.109011727850884,
+      "speedup_vs_baseline": 0.700339371065408
+    },
+    "auto": {
+      "exact": 16,
+      "n": 16,
+      "mean_seconds": 1.4853097405284643,
+      "speedup_vs_baseline": 0.994421504653394
+    }
+  }
+}

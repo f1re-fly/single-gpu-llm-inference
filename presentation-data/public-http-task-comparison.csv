@@ -1,0 +1,9 @@
+﻿concurrency,task,pairs,ordinary_seconds,native-1_seconds,project-1_seconds,ordinary_vs_native-1_exact,ordinary_vs_project-1_exact,native-1_vs_project-1_exact,block1_project_vs_ordinary_pct,block2_project_vs_ordinary_pct,ordinary_output_mean
+1,retrieval,24,0.2973,0.3356,0.3364,24,24,24,14.43,11.86,14.5
+1,summary,24,1.6365,1.8385,1.826,24,24,24,11.8,11.37,95
+1,code,24,1.6844,1.6787,1.6797,24,24,24,0.44,-0.97,100.5
+1,all,72,1.2061,1.2843,1.2807,72,72,72,6.73,5.66,70
+2,retrieval,24,0.332,0.3934,0.3942,24,24,24,21.09,16.51,14.5
+2,summary,24,1.7403,2.0221,2.034,23,23,24,16.81,16.94,94.79
+2,code,24,1.8247,1.8812,1.8968,24,24,24,4.22,3.68,100.5
+2,all,72,1.299,1.4322,1.4416,71,71,72,11.25,10.72,69.93

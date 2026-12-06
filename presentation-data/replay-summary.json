@@ -1,0 +1,23 @@
+{
+  "ordinary": {
+    "requests": 4,
+    "distinct_outputs": 1,
+    "matches_old_ordinary": 4,
+    "matches_old_project": 0
+  },
+  "native": {
+    "requests": 4,
+    "distinct_outputs": 1,
+    "matches_old_ordinary": 0,
+    "matches_old_project": 4
+  },
+  "project": {
+    "requests": 4,
+    "distinct_outputs": 1,
+    "matches_old_ordinary": 0,
+    "matches_old_project": 4
+  },
+  "ordinary_vs_native": 0,
+  "ordinary_vs_project": 0,
+  "native_vs_project": 4
+}
