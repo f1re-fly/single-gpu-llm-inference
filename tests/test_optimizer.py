@@ -24,6 +24,15 @@ class CacheIndexTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 keep_indices([], B)
 
+    def test_sink_counts_larger_than_position_list_and_budget_none(self):
+        self.assertEqual(keep_indices([10, 20], 5, 4), [0, 1])
+        self.assertEqual(keep_indices(list(range(8)), None, 3), list(range(8)))
+
+    def test_invalid_sink_count_is_rejected(self):
+        for sinks in (-1, True, 1.5):
+            with self.assertRaises(ValueError):
+                keep_indices(list(range(8)), 4, sinks)
+
 
 class PolicyTests(unittest.TestCase):
     def test_invalid_switch_measurements_cannot_trigger_expansion(self):
@@ -141,13 +150,19 @@ class ExperimentTests(unittest.TestCase):
                 for sample, seconds in zip(["a", "b"], durations):
                     save_json(root / "records" / "benchmark" / f"{method}-{sample}.json",
                               {"method": method, "id": sample, "repeat": 0, "seconds": seconds,
-                               "fingerprint": "f", "profiled": False, "correct": True, "rounds": [],
+                               "fingerprint": "f", "profiled": False, "correct": True,
+                               "rounds": [{"candidate_tokens": 4, "accepted_tokens": 2,
+                                           "draft_kv_bytes": 128, "rebuilt": False,
+                                           "switch_success": True, "switch_ms": 0, "control_ms": 0}],
                                "output_tokens": 10, "peak_allocated_bytes": 1024})
             with patch("builtins.print"):
                 rows = summarize(root)
             joint = next(r for r in rows if r["method"] == "joint")
             self.assertEqual(joint["speedup_vs_ordinary"], 3)
             self.assertEqual(joint["speedup_vs_dev_best_fixed"], 1.5)
+            self.assertEqual(joint["acceptance"], 0.5)
+            self.assertEqual(joint["mean_draft_kv_bytes"], 128)
+            self.assertEqual(joint["max_draft_kv_bytes"], 128)
             self.assertFalse(read_json(root / "completion.json")["complete"])
             self.assertIn("Retrieval &amp; summary workload", (root / "report.html").read_text(encoding="utf-8"))
 

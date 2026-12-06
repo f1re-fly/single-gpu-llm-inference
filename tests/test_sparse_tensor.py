@@ -44,6 +44,37 @@ class SparseTensorTests(unittest.TestCase):
                 right_logits = right._forward(prefix + [19])[0, -1]
             torch.testing.assert_close(left_logits, right_logits, atol=1e-5, rtol=1e-5)
 
+    def test_long_prefill_prunes_to_budget_but_keeps_logical_positions(self):
+        runtime = self.build()
+        prefix = [1] + [5 + (i % 20) for i in range(39)]
+        cache = DraftCache(runtime.draft, 6, 2)
+        cache.prefill(prefix)
+        self.assertEqual(cache.cached_length, len(prefix) - 1)
+        self.assertEqual(cache.positions, [0, 1, 35, 36, 37, 38])
+        self.assertEqual(cache.stats()["retained_positions"], 6)
+        self.assertEqual(cache.stats()["processed_tokens"], len(prefix) - 1)
+        self.assertGreater(cache.stats()["draft_kv_bytes"], 0)
+
+    def test_rejected_suffix_rollback_then_continue_matches_fresh_prefix(self):
+        runtime = self.build()
+        confirmed = [1, 3, 5, 7, 9, 11, 13, 15]
+        cache = DraftCache(runtime.draft, 4, 1)
+        cache.prefill(confirmed)
+        speculative = confirmed + [17, 19, 21]
+        with torch.inference_mode():
+            cache._forward(speculative)
+        rollback_to = len(confirmed)
+        cache.crop(rollback_to)
+        self.assertEqual(cache.cached_length, rollback_to)
+        self.assertTrue(all(position < rollback_to for position in cache.positions))
+        continued = confirmed + [23]
+        with torch.inference_mode():
+            resumed_logits = cache._forward(continued)[0, -1]
+            fresh = DraftCache(runtime.draft, 4, 1)
+            fresh.prefill(confirmed)
+            fresh_logits = fresh._forward(continued)[0, -1]
+        torch.testing.assert_close(resumed_logits, fresh_logits, atol=1e-5, rtol=1e-5)
+
     def test_rebuild_preserves_old_state_and_restores_logical_positions(self):
         runtime = self.build()
         prefix = [1, 3, 5, 7, 9, 11, 13, 15]
