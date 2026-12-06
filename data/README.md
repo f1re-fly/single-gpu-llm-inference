@@ -16,3 +16,14 @@ python -m scripts.build_public_workload --sources path/to/sources
 ```
 
 该负载用于测量公开样本上的输出一致性与生成耗时。对照基准是同精度的普通贪心解码。任务准确率、跨语言和跨领域泛化需要各自的评估。
+
+## 导出服务压测输入
+
+在 Linux 的仓库根目录执行以下命令。导出保留样本 ID、原始提示词和套件中的生成上限，默认只取 test。开发阶段可用 `--split dev` 导出独立文件。
+
+```bash
+mkdir -p results
+python -m scripts.export_serving_workload --suite configs/project_public.json > results/public_test.jsonl
+```
+
+vLLM 的自定义数据集读取 `prompt` 和 `output_tokens`。使用 `--dataset-name custom --dataset-path results/public_test.jsonl --custom-output-len -1` 让基准客户端使用文件中的输出上限。采用聊天接口时用原始提示词，让服务端统一应用聊天模板。 [vLLM 自定义数据集](https://docs.vllm.ai/en/stable/api/vllm/benchmarks/datasets/datasets/#vllm.benchmarks.datasets.datasets.CustomDataset) · [vLLM 压测参数](https://docs.vllm.ai/en/latest/cli/bench/serve/)

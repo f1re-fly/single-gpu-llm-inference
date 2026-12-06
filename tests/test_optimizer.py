@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -170,6 +173,21 @@ class ExperimentTests(unittest.TestCase):
             source = row["source"]
             sources[row["split"]].add((source["dataset"], source.get("article", source.get("task_id"))))
         self.assertTrue(sources["dev"].isdisjoint(sources["test"]))
+
+    def test_serving_export_preserves_split_order_and_output_cap(self):
+        root = Path(__file__).resolve().parents[1]
+        suite = root / "configs" / "project_public.json"
+        _, config, rows = load_suite(suite)
+        command = [sys.executable, "-B", "-m", "scripts.export_serving_workload", "--suite", str(suite)]
+        for split, flags in (("test", []), ("dev", ["--split", "dev"])):
+            with self.subTest(split=split):
+                result = subprocess.run([*command, *flags], cwd=root, capture_output=True, check=True)
+                export = [json.loads(line) for line in result.stdout.splitlines()]
+                expected = [row for row in rows if row["split"] == split]
+                self.assertEqual([row["id"] for row in export], [row["id"] for row in expected])
+                self.assertEqual([row["prompt"] for row in export], [row["prompt"] for row in expected])
+                self.assertEqual({row["split"] for row in export}, {split})
+                self.assertEqual({row["output_tokens"] for row in export}, {config.max_new_tokens})
 
     def test_atomic_result_roundtrip(self):
         with tempfile.TemporaryDirectory() as directory:
