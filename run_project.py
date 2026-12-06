@@ -1,6 +1,7 @@
-"""One entry point for smoke, calibration, benchmark, and reporting."""
+"""One entry point for planning, smoke, calibration, benchmark, and reporting."""
 
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -8,14 +9,14 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["all", "smoke", "calibrate", "benchmark", "report"], default="all")
+    parser.add_argument("--mode", choices=["plan", "all", "smoke", "calibrate", "benchmark", "report"], default="all")
     parser.add_argument("--suite", default="configs/project.json")
     parser.add_argument("--output", default="results/final")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     if Path.cwd().resolve() != root:
         parser.error("Run from the project root directory")
-    from optimizer.experiments import Experiment, load_suite
+    from optimizer.experiments import Experiment, benchmark_plan, load_suite
     from optimizer.report import summarize
     if args.mode == "report":
         summarize(args.output)
@@ -25,6 +26,9 @@ def main():
         if check.returncode:
             return check.returncode
     suite, config, records = load_suite(args.suite)
+    if args.mode == "plan":
+        print(json.dumps(benchmark_plan(suite, config, records), indent=2))
+        return 0
     experiment = Experiment(suite, config, records, root, args.output)
     if args.mode in {"all", "smoke"}:
         experiment.smoke()

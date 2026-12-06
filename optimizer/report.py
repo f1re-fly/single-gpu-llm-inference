@@ -7,7 +7,7 @@ import math
 import statistics
 from pathlib import Path
 
-from optimizer.experiments import read_json, save_json
+from optimizer.experiments import BENCHMARK_METHODS, read_json, save_json
 
 
 def summarize(output):
@@ -35,8 +35,7 @@ def summarize(output):
     fixed = {(r["id"], r["repeat"]): r for r in groups.get("fixed", [])}
     expected = {(sample, repeat) for sample in manifest["test_ids"]
                 for repeat in range(manifest["suite"]["repeats"])}
-    required_methods = {"ordinary", "builtin_fixed", "builtin_dynamic", "manual_full", "fixed",
-                        "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost"}
+    required_methods = set(BENCHMARK_METHODS)
     complete = set(groups) == required_methods and all(
         len(values) == len(expected) and {(r["id"], r["repeat"]) for r in values} == expected
         and all(r["correct"] for r in values) for values in groups.values())

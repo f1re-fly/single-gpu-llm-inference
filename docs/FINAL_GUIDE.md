@@ -28,6 +28,8 @@ nohup python -u run_project.py --mode all > project_run.log 2>&1 &
 断线不会主动停止 nohup 任务；平台停止/回收容器仍会终止任务。重启同一命令可复用已完成记录；失败记录不会被静默跳过。
 代码、数据、配置或环境改变时使用新输出目录，例如 `--output results/final_v2`，避免混合数据。不要在进程运行期间改代码。
 
+在本地安排实验时，`python run_project.py --mode plan --suite configs/project.json` 会校验数据和配置，并列出测试集的样本、方法与重复次序。该命令只需要 Python。
+
 ## 比较哪些方法
 
 | 标识 | 含义 |

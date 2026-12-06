@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from optimizer.cache import keep_indices
-from optimizer.experiments import Experiment, digest, load_suite, save_json, read_json
+from optimizer.experiments import Experiment, benchmark_plan, digest, load_suite, save_json, read_json
 from optimizer.policy import CostTable, Policy
 
 
@@ -128,6 +128,29 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(len(rows), 12)
         self.assertEqual(len({r["prompt"] for r in rows}), 12)
         self.assertEqual(config.max_new_tokens, suite["max_new_tokens"])
+
+    def test_benchmark_plan_matches_actual_queue(self):
+        root = Path(__file__).resolve().parents[1]
+        suite, config, rows = load_suite(root / "configs" / "project.json")
+        plan = benchmark_plan(suite, config, rows)
+        expected = [(job["id"], job["method"], job["repeat"]) for job in plan["jobs"]]
+        self.assertEqual(len(set(expected)), plan["expected_benchmark_runs"])
+        self.assertEqual(plan["expected_benchmark_runs"], 162)
+        self.assertEqual({sample_id for sample_id, _, _ in expected}, set(plan["sample_ids"]["test"]))
+        self.assertEqual(expected[0], (plan["sample_ids"]["test"][0], "ordinary", 0))
+        self.assertEqual(expected[54], (plan["sample_ids"]["test"][0], "ordinary", 1))
+        self.assertEqual(expected[55], (plan["sample_ids"]["test"][0], "ignore_switch_cost", 1))
+
+        measured = []
+
+        def capture(row, method, budget, k, repeat, phase):
+            self.assertEqual(budget, None if method == "manual_full" else 128)
+            self.assertEqual((k, phase), (2, "benchmark"))
+            measured.append((row["id"], method, repeat))
+
+        runner = SimpleNamespace(suite=suite, records=rows, table=object(), best=(128, 2), measurement=capture)
+        Experiment.benchmark(runner)
+        self.assertEqual(measured, expected)
 
     def test_atomic_result_roundtrip(self):
         with tempfile.TemporaryDirectory() as directory:

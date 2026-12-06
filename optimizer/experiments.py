@@ -14,6 +14,12 @@ from engine.generation import generate, prepare_inputs
 from optimizer.policy import CostTable, Policy, bucket
 
 
+BENCHMARK_METHODS = (
+    "ordinary", "builtin_fixed", "builtin_dynamic", "manual_full", "fixed",
+    "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost",
+)
+
+
 def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
@@ -61,6 +67,41 @@ def load_suite(path):
     if splits != {"dev", "test"}:
         raise ValueError("Both development and held-out test data are required")
     return suite, config, records
+
+
+def benchmark_jobs(test_ids, repeats):
+    for repeat in range(repeats):
+        # Rotate and reverse order to reduce systematic thermal/order bias.
+        offset = repeat % len(BENCHMARK_METHODS)
+        order = BENCHMARK_METHODS[offset:] + BENCHMARK_METHODS[:offset]
+        if repeat % 2:
+            order = order[::-1]
+        for sample_id in test_ids:
+            for method in order:
+                yield sample_id, method, repeat
+
+
+def benchmark_plan(suite, config, records):
+    sample_ids = {"dev": [], "test": []}
+    for row in records:
+        sample_ids[row["split"]].append(row["id"])
+    jobs = [
+        {"id": sample_id, "method": method, "repeat": repeat}
+        for sample_id, method, repeat in benchmark_jobs(sample_ids["test"], suite["repeats"])
+    ]
+    return {
+        "dataset": suite["dataset"],
+        "target_compute_dtype": config.target_compute_dtype,
+        "draft_compute_dtype": config.dtype,
+        "max_new_tokens": config.max_new_tokens,
+        "budgets": suite["budgets"],
+        "ks": suite["ks"],
+        "sample_ids": sample_ids,
+        "methods": BENCHMARK_METHODS,
+        "repeats": suite["repeats"],
+        "expected_benchmark_runs": len(jobs),
+        "jobs": jobs,
+    }
 
 
 def fingerprint(suite, config, records, root):
@@ -238,14 +279,7 @@ class Experiment:
         if self.table is None:
             self.load_calibration()
         B, k = self.best
-        methods = ["ordinary", "builtin_fixed", "builtin_dynamic", "manual_full", "fixed",
-                   "dynamic_k", "dynamic_b", "joint", "ignore_switch_cost"]
-        for repeat in range(self.suite["repeats"]):
-            for row in (r for r in self.records if r["split"] == "test"):
-                # Rotate and reverse order to reduce systematic thermal/order bias.
-                order = methods[repeat % len(methods):] + methods[:repeat % len(methods)]
-                if repeat % 2:
-                    order = order[::-1]
-                for method in order:
-                    self.measurement(row, method, None if method == "manual_full" else B,
-                                     k, repeat, "benchmark")
+        test_rows = {row["id"]: row for row in self.records if row["split"] == "test"}
+        for sample_id, method, repeat in benchmark_jobs(test_rows, self.suite["repeats"]):
+            self.measurement(test_rows[sample_id], method, None if method == "manual_full" else B,
+                             k, repeat, "benchmark")
