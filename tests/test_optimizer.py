@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from optimizer.cache import keep_indices
-from optimizer.experiments import Experiment, benchmark_plan, digest, load_suite, save_json, read_json
+from optimizer.experiments import BENCHMARK_METHODS, Experiment, benchmark_plan, digest, load_suite, save_json, read_json
 from optimizer.policy import CostTable, Policy
 
 
@@ -205,15 +205,16 @@ class ExperimentTests(unittest.TestCase):
                       "suite": {"repeats": 1}})
             records = root / "records" / "benchmark"
 
-            def save(name, method, correct=True, fingerprint="run"):
+            def save(name, method, correct=True, fingerprint="run", seconds=1):
                 save_json(records / f"{name}.json", {"id": "sample", "method": method, "repeat": 0,
-                          "fingerprint": fingerprint, "profiled": False, "correct": correct})
+                          "fingerprint": fingerprint, "profiled": False, "correct": correct, "seconds": seconds})
 
             save("ordinary", "ordinary")
             save("fixed", "fixed", correct=False)
             save("joint-first", "joint")
             save("joint-second", "joint")
             save("mixed", "manual_full", fingerprint="another run")
+            save("invalid-duration", "builtin_dynamic", seconds=0)
             (records / "broken.json").write_text("{", encoding="utf-8")
             before = {path: path.read_bytes() for path in root.rglob("*.json")}
 
@@ -223,8 +224,32 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(len(status["pending"]), 6)
             self.assertEqual([job["method"] for job in status["failed"]], ["fixed"])
             self.assertEqual([job["method"] for job in status["conflicts"]], ["joint"])
-            self.assertEqual([entry["file"] for entry in status["invalid_records"]], ["broken.json", "mixed.json"])
+            self.assertEqual([entry["file"] for entry in status["invalid_records"]],
+                             ["broken.json", "invalid-duration.json", "mixed.json"])
             self.assertEqual({path: path.read_bytes() for path in root.rglob("*.json")}, before)
+
+    def test_benchmark_status_checks_paired_ordinary_tokens(self):
+        from scripts.experiment_progress import benchmark_progress
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            save_json(root / "manifest.json", {"fingerprint": "run", "test_ids": ["sample"],
+                      "suite": {"repeats": 1}})
+            records = root / "records" / "benchmark"
+            for method in BENCHMARK_METHODS:
+                tokens = [2] if method == "joint" else [1]
+                save_json(records / f"{method}.json", {"id": "sample", "method": method, "repeat": 0,
+                          "fingerprint": "run", "profiled": False, "correct": True, "seconds": 1,
+                          "tokens": tokens, "reference_tokens": tokens, "output_tokens": 1})
+
+            status = benchmark_progress(root)
+            self.assertFalse(status["complete"])
+            self.assertEqual(status["passed_runs"], len(BENCHMARK_METHODS) - 1)
+            self.assertEqual([job["method"] for job in status["failed"]], ["joint"])
+
+            joint = records / "joint.json"
+            save_json(joint, {**read_json(joint), "tokens": [1], "reference_tokens": [1]})
+            self.assertTrue(benchmark_progress(root)["complete"])
 
 
 if __name__ == "__main__":

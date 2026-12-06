@@ -10,6 +10,18 @@ from pathlib import Path
 from optimizer.experiments import BENCHMARK_METHODS, read_json, save_json
 
 
+def validate_benchmark_record(record):
+    if not math.isfinite(record["seconds"]) or record["seconds"] <= 0:
+        raise ValueError("Benchmark duration must be finite and positive")
+    if "tokens" in record and (record["output_tokens"] != len(record["tokens"])
+            or (record["correct"] and record["tokens"] != record["reference_tokens"])):
+        raise ValueError("Benchmark token counts or correctness flag are inconsistent")
+
+
+def paired_tokens_match(record, reference):
+    return "tokens" not in record or record["tokens"] == reference.get("tokens")
+
+
 def summarize(output):
     output = Path(output)
     manifest = read_json(output / "manifest.json")
@@ -25,11 +37,7 @@ def summarize(output):
         if key in seen:
             raise ValueError("Duplicate benchmark method/sample/repeat")
         seen.add(key)
-        if not math.isfinite(record["seconds"]) or record["seconds"] <= 0:
-            raise ValueError("Benchmark duration must be finite and positive")
-        if "tokens" in record and (record["output_tokens"] != len(record["tokens"])
-                or (record["correct"] and record["tokens"] != record["reference_tokens"])):
-            raise ValueError("Benchmark token counts or correctness flag are inconsistent")
+        validate_benchmark_record(record)
         groups.setdefault(record["method"], []).append(record)
     baseline = {(r["id"], r["repeat"]): r for r in groups.get("ordinary", [])}
     fixed = {(r["id"], r["repeat"]): r for r in groups.get("fixed", [])}
@@ -40,20 +48,20 @@ def summarize(output):
         len(values) == len(expected) and {(r["id"], r["repeat"]) for r in values} == expected
         and all(r["correct"] for r in values) for values in groups.values())
     complete = complete and all(
-        "tokens" not in r or r["tokens"] == baseline.get((r["id"], r["repeat"]), {}).get("tokens")
+        paired_tokens_match(r, baseline.get((r["id"], r["repeat"]), {}))
         for r in records)
     rows = []
     for method, values in sorted(groups.items()):
         valid = [r for r in values if r["correct"] and (r["id"], r["repeat"]) in baseline
                  and baseline[(r["id"], r["repeat"])]["correct"]
-                 and ("tokens" not in r or r["tokens"] == baseline[(r["id"], r["repeat"])].get("tokens"))]
+                 and paired_tokens_match(r, baseline[(r["id"], r["repeat"])])]
         seconds = sum(r["seconds"] for r in valid)
         base_seconds = sum(baseline[(r["id"], r["repeat"])]["seconds"] for r in valid)
         round_rows = [v for r in values for v in r["rounds"]]
         proposed = sum(r["candidate_tokens"] for r in round_rows)
         fixed_pairs = [r for r in valid if (r["id"], r["repeat"]) in fixed
                        and fixed[(r["id"], r["repeat"])]["correct"]
-                       and ("tokens" not in r or r["tokens"] == fixed[(r["id"], r["repeat"])].get("tokens"))]
+                       and paired_tokens_match(r, fixed[(r["id"], r["repeat"])])]
         fixed_seconds = sum(r["seconds"] for r in fixed_pairs)
         rows.append({"method": method, "runs": len(values), "correct_runs": sum(r["correct"] for r in values),
                      "paired_runs": len(valid), "speedup_vs_ordinary": base_seconds / seconds if seconds else None,

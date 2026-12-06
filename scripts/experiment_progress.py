@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from optimizer.experiments import benchmark_jobs, read_json
+from optimizer.report import paired_tokens_match, validate_benchmark_record
 
 
 def benchmark_progress(output):
@@ -24,10 +25,12 @@ def benchmark_progress(output):
                 raise ValueError("sample, method, or repeat is outside the benchmark plan")
             if type(record["correct"]) is not bool:
                 raise ValueError("correct must be a boolean")
+            validate_benchmark_record(record)
         except (KeyError, OSError, TypeError, ValueError) as error:
             invalid.append({"file": path.name, "reason": str(error)})
         else:
-            recorded.setdefault(key, []).append((path.name, record["correct"]))
+            output_check = {field: record[field] for field in ("correct", "tokens") if field in record}
+            recorded.setdefault(key, []).append((path.name, output_check))
 
     passed = 0
     pending = []
@@ -40,10 +43,15 @@ def benchmark_progress(output):
             pending.append(job)
         elif len(matches) > 1:
             conflicts.append({**job, "files": [name for name, _ in matches]})
-        elif matches[0][1]:
-            passed += 1
         else:
-            failed.append({**job, "file": matches[0][0]})
+            filename, result = matches[0]
+            ordinary = recorded.get((sample_id, "ordinary", repeat), [])
+            if not result["correct"]:
+                failed.append({**job, "file": filename, "reason": "incorrect output"})
+            elif len(ordinary) == 1 and not paired_tokens_match(result, ordinary[0][1]):
+                failed.append({**job, "file": filename, "reason": "output tokens differ from ordinary"})
+            else:
+                passed += 1
 
     return {
         "fingerprint": manifest["fingerprint"],
