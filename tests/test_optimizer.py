@@ -107,7 +107,7 @@ class ExperimentTests(unittest.TestCase):
             root = Path(directory)
             save_json(root / "manifest.json", {"fingerprint": "f", "test_ids": ["a", "b"],
                       "suite": {"repeats": 1}, "gpu": "test fixture", "torch": "fixture",
-                      "transformers": "fixture"})
+                      "transformers": "fixture", "data_note": "Retrieval & summary workload"})
             for method, durations in (("ordinary", [10, 20]), ("fixed", [5, 10]), ("joint", [2, 8])):
                 for sample, seconds in zip(["a", "b"], durations):
                     save_json(root / "records" / "benchmark" / f"{method}-{sample}.json",
@@ -120,7 +120,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(joint["speedup_vs_ordinary"], 3)
             self.assertEqual(joint["speedup_vs_dev_best_fixed"], 1.5)
             self.assertFalse(read_json(root / "completion.json")["complete"])
-            self.assertTrue((root / "report.html").exists())
+            self.assertIn("Retrieval &amp; summary workload", (root / "report.html").read_text(encoding="utf-8"))
 
     def test_default_suite_has_disjoint_splits(self):
         root = Path(__file__).resolve().parents[1]
@@ -151,6 +151,25 @@ class ExperimentTests(unittest.TestCase):
         runner = SimpleNamespace(suite=suite, records=rows, table=object(), best=(128, 2), measurement=capture)
         Experiment.benchmark(runner)
         self.assertEqual(measured, expected)
+
+    def test_public_workload_suites_share_disjoint_source_splits(self):
+        root = Path(__file__).resolve().parents[1]
+        fp16, target_fp32 = (load_suite(root / "configs" / name) for name in (
+            "project_public.json", "project_public_target_fp32.json",
+        ))
+        suite, config, rows = fp16
+        self.assertEqual((config.target_compute_dtype, target_fp32[1].target_compute_dtype), ("float16", "float32"))
+        self.assertEqual(rows, target_fp32[2])
+        self.assertEqual(len(rows), 24)
+        plan = benchmark_plan(suite, config, rows)
+        self.assertEqual(len(plan["sample_ids"]["dev"]), 12)
+        self.assertEqual(plan["expected_benchmark_runs"], 324)
+
+        sources = {"dev": set(), "test": set()}
+        for row in rows:
+            source = row["source"]
+            sources[row["split"]].add((source["dataset"], source.get("article", source.get("task_id"))))
+        self.assertTrue(sources["dev"].isdisjoint(sources["test"]))
 
     def test_atomic_result_roundtrip(self):
         with tempfile.TemporaryDirectory() as directory:

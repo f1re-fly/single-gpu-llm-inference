@@ -32,6 +32,8 @@ nohup python -u run_project.py --mode all > project_run.log 2>&1 &
 
 有运行记录后，可以用 `python run_project.py --mode status --output results/final` 查阅通过、待跑、失败和冲突的测量。该命令只读取清单和已写入的正式记录，适合检查中途停止的任务。
 
+公开负载有独立的 [FP16 配置](../configs/project_public.json) 和 [目标 FP32 配置](../configs/project_public_target_fp32.json)。每套安排 12 条测试输入、九种方法、三次重复，共 324 项正式测量，输出上限为 128 token。使用 `--suite` 选择配置，并为本次运行指定新的 `--output`。来源及分词长度见 [数据说明](../data/README.md)。
+
 ## 比较哪些方法
 
 | 标识 | 含义 |

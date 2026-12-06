@@ -50,6 +50,8 @@ def load_suite(path):
     if (not 0 <= suite["min_gain"] < 1 or type(suite["sinks"]) is not int
             or not 0 <= suite["sinks"] <= min(suite["budgets"])):
         raise ValueError("Invalid controller margin or sink count")
+    if "data_note" in suite and (not isinstance(suite["data_note"], str) or not suite["data_note"].strip()):
+        raise ValueError("data_note must be a nonempty string")
     config, _ = load_config(path.parent / suite["inference_config"])
     config = dataclasses.replace(config, max_new_tokens=suite["max_new_tokens"])
     data_path = path.parent / suite["dataset"]
@@ -91,6 +93,7 @@ def benchmark_plan(suite, config, records):
     ]
     return {
         "dataset": suite["dataset"],
+        "data_note": suite.get("data_note"),
         "target_compute_dtype": config.target_compute_dtype,
         "draft_compute_dtype": config.dtype,
         "max_new_tokens": config.max_new_tokens,
@@ -144,7 +147,7 @@ class Experiment:
                          "model_configuration_hashes": model_files,
                          "memory_protocol": "Both models resident for every method; peak allocated, not reserved",
                          "timing_protocol": "Synchronized generation wall time, includes prefill and control, excludes loading/tokenization",
-                         "data_note": "Bundled synthetic diagnostic suite; not a general benchmark"}
+                         "data_note": suite.get("data_note", "数据集路径记录在本次运行清单的套件配置中。")}
         manifest = self.output / "manifest.json"
         if manifest.exists() and read_json(manifest) != self.metadata:
             raise ValueError("Existing output belongs to different code/config/data/environment. Use a new --output.")

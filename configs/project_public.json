@@ -1,0 +1,14 @@
+{
+  "inference_config": "baseline.json",
+  "budgets": [128, 512],
+  "ks": [2, 4],
+  "max_new_tokens": 128,
+  "repeats": 3,
+  "warmups": 1,
+  "sinks": 4,
+  "hold_rounds": 8,
+  "min_gain": 0.05,
+  "horizon": 32,
+  "dataset": "../data/public_workload.jsonl",
+  "data_note": "公开来源的 24 条英文样本，覆盖 SQuAD 文档检索与摘要、HumanEval 代码补全。结论适用于本次工作负载。"
+}

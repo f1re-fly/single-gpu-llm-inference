@@ -3,5 +3,6 @@
 *.sh text eol=lf
 *.md text eol=lf
 *.txt text eol=lf
+data/public_workload.jsonl text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
