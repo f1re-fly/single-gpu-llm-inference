@@ -159,6 +159,36 @@ class ExperimentTests(unittest.TestCase):
             self.assertFalse(read_json(path)["correct"])
             self.assertFalse(path.with_suffix(".json.tmp").exists())
 
+    def test_benchmark_status_keeps_missing_failed_and_conflicting_jobs_visible(self):
+        from scripts.experiment_progress import benchmark_progress
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            save_json(root / "manifest.json", {"fingerprint": "run", "test_ids": ["sample"],
+                      "suite": {"repeats": 1}})
+            records = root / "records" / "benchmark"
+
+            def save(name, method, correct=True, fingerprint="run"):
+                save_json(records / f"{name}.json", {"id": "sample", "method": method, "repeat": 0,
+                          "fingerprint": fingerprint, "profiled": False, "correct": correct})
+
+            save("ordinary", "ordinary")
+            save("fixed", "fixed", correct=False)
+            save("joint-first", "joint")
+            save("joint-second", "joint")
+            save("mixed", "manual_full", fingerprint="another run")
+            (records / "broken.json").write_text("{", encoding="utf-8")
+            before = {path: path.read_bytes() for path in root.rglob("*.json")}
+
+            status = benchmark_progress(root)
+            self.assertFalse(status["complete"])
+            self.assertEqual((status["expected_runs"], status["passed_runs"]), (9, 1))
+            self.assertEqual(len(status["pending"]), 6)
+            self.assertEqual([job["method"] for job in status["failed"]], ["fixed"])
+            self.assertEqual([job["method"] for job in status["conflicts"]], ["joint"])
+            self.assertEqual([entry["file"] for entry in status["invalid_records"]], ["broken.json", "mixed.json"])
+            self.assertEqual({path: path.read_bytes() for path in root.rglob("*.json")}, before)
+
 
 if __name__ == "__main__":
     unittest.main()

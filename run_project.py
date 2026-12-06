@@ -9,7 +9,8 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["plan", "all", "smoke", "calibrate", "benchmark", "report"], default="all")
+    parser.add_argument("--mode", choices=["plan", "status", "all", "smoke", "calibrate", "benchmark", "report"],
+                        default="all")
     parser.add_argument("--suite", default="configs/project.json")
     parser.add_argument("--output", default="results/final")
     args = parser.parse_args()
@@ -18,6 +19,10 @@ def main():
         parser.error("Run from the project root directory")
     from optimizer.experiments import Experiment, benchmark_plan, load_suite
     from optimizer.report import summarize
+    if args.mode == "status":
+        from scripts.experiment_progress import benchmark_progress
+        print(json.dumps(benchmark_progress(args.output), indent=2))
+        return 0
     if args.mode == "report":
         summarize(args.output)
         return 0

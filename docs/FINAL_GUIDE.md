@@ -30,6 +30,8 @@ nohup python -u run_project.py --mode all > project_run.log 2>&1 &
 
 在本地安排实验时，`python run_project.py --mode plan --suite configs/project.json` 会校验数据和配置，并列出测试集的样本、方法与重复次序。该命令只需要 Python。
 
+有运行记录后，可以用 `python run_project.py --mode status --output results/final` 查阅通过、待跑、失败和冲突的测量。该命令只读取清单和已写入的正式记录，适合检查中途停止的任务。
+
 ## 比较哪些方法
 
 | 标识 | 含义 |
