@@ -3,6 +3,8 @@
 import math
 import statistics
 
+from optimizer.cache import budget_switch_action
+
 
 def bucket(length):
     return max(1, int(length)).bit_length() - 1
@@ -22,10 +24,11 @@ class CostTable:
         cost = statistics.median(r["ms_per_token"] for r in rows)
         return cost if math.isfinite(cost) and cost > 0 else None
 
-    def switch_cost(self, context, old, new):
+    def switch_cost(self, context, old, new, *, action=None):
         if old == new:
             return 0.0
-        candidates = [r for r in self.switches if r["old_B"] == old and r["new_B"] == new]
+        candidates = [r for r in self.switches if r["old_B"] == old and r["new_B"] == new
+                      and (action is None or r.get("action", action) == action)]
         if not candidates:
             return None  # No free, unmeasured expansion assumption.
         nearest = min(abs(bucket(context) - r["bucket"]) for r in candidates)
@@ -82,10 +85,16 @@ class Policy:
         for next_B in options_B:
             if next_B != B and state["round_index"] - self.last_switch < self.hold_rounds:
                 continue
+            action = None
+            if "draft_retained_positions" in state and "draft_processed_positions" in state:
+                action = budget_switch_action(B, next_B, state["draft_retained_positions"],
+                                              state["draft_processed_positions"])
+            switch = self.table.switch_cost(state["context_tokens"], B, next_B, action=action)
+            if switch is None and self.mode != "ignore_switch_cost":
+                continue
             for next_k in options_k:
                 rate = self.table.estimate(state["context_tokens"], next_B, next_k)
-                switch = self.table.switch_cost(state["context_tokens"], B, next_B)
-                if rate is None or (switch is None and self.mode != "ignore_switch_cost"):
+                if rate is None:
                     continue
                 cost = rate * horizon + (0 if self.mode == "ignore_switch_cost" else switch)
                 if cost < best:

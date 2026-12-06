@@ -148,13 +148,17 @@ class ExperimentTests(unittest.TestCase):
                       "transformers": "fixture", "data_note": "Retrieval & summary workload"})
             for method, durations in (("ordinary", [10, 20]), ("fixed", [5, 10]), ("joint", [2, 8])):
                 for sample, seconds in zip(["a", "b"], durations):
+                    event = {"candidate_tokens": 4, "accepted_tokens": 2, "draft_kv_bytes": 128,
+                             "rebuilt": False, "switch_success": True, "switch_ms": 0, "control_ms": 0}
+                    if method == "joint" and sample == "a":
+                        event.update(rebuilt=True, switch_action="rebuild", switch_ms=4,
+                                     switch_peak_allocated_bytes=2**30, switch_extra_allocated_bytes=2**25)
+                    if method == "joint" and sample == "b":
+                        event["switch_action"] = "resize_only"
                     save_json(root / "records" / "benchmark" / f"{method}-{sample}.json",
                               {"method": method, "id": sample, "repeat": 0, "seconds": seconds,
                                "fingerprint": "f", "profiled": False, "correct": True,
-                               "rounds": [{"candidate_tokens": 4, "accepted_tokens": 2,
-                                           "draft_kv_bytes": 128, "rebuilt": False,
-                                           "switch_success": True, "switch_ms": 0, "control_ms": 0}],
-                               "output_tokens": 10, "peak_allocated_bytes": 1024})
+                               "rounds": [event], "output_tokens": 10, "peak_allocated_bytes": 2**30})
             with patch("builtins.print"):
                 rows = summarize(root)
             joint = next(r for r in rows if r["method"] == "joint")
@@ -163,6 +167,10 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(joint["acceptance"], 0.5)
             self.assertEqual(joint["mean_draft_kv_bytes"], 128)
             self.assertEqual(joint["max_draft_kv_bytes"], 128)
+            self.assertEqual(joint["max_switch_peak_GiB"], 1)
+            self.assertEqual(joint["max_rebuild_extra_MiB"], 32)
+            self.assertEqual(joint["budget_only_switches"], 1)
+            self.assertIsNone(next(r["max_switch_peak_GiB"] for r in rows if r["method"] == "fixed"))
             self.assertFalse(read_json(root / "completion.json")["complete"])
             self.assertIn("Retrieval &amp; summary workload", (root / "report.html").read_text(encoding="utf-8"))
 

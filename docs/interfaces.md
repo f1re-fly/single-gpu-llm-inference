@@ -65,15 +65,13 @@
 
 精确提交顺序由成员 1、2 在首个集成样例中确认：大模型验证 → 提交合法输出 → 回退草稿候选 → 补算尚未处理的确认 token → 裁剪历史。序列结束时不必为不再使用的输出额外补算。任何裁剪必须保持逻辑位置与因果可见关系。
 
-## 5. 重建接口（拟实现，成员 6）
+## 5. 重建接口（已实现，成员 6）
 
-`Rebuilder.estimate(context_tokens, old_B, new_B) -> SwitchEstimate`：可执行性、预计耗时/峰值增量或未知原因。
+`optimizer.cache.switch_budget(session, confirmed, budget)` 返回生效的缓存对象及是否重建。只在确认边界调用，缓存中的已处理 token 必须匹配确认前缀，并且至少留一个 token 待处理。预算降低时按需裁剪。扩大时，保留位置覆盖所有已处理 token 就复用缓存。需要重建时，先核对新缓存的确认前缀和原始位置，再返回新对象。
 
-`Rebuilder.execute(cache, confirmed_token_ids, new_B) -> SwitchResult`：返回 `success`、`active_cache`、`applied_B`、`reason` 和操作记录。
+`optimizer.generation.measure_budget_switch(..., measure_memory=True)` 返回生效缓存和测量记录。显存不足时保留旧缓存，`switch_success` 为 false。其余异常传播给调用方。`switch_action` 区分只改预算、裁剪和重建。CUDA 下额外记录 `switch_before_allocated_bytes`、`switch_peak_allocated_bytes` 和 `switch_extra_allocated_bytes`。生成循环也记录实际生效的 `applied_B`。
 
-缩小调用成员 2 的裁剪原语；扩大从已确认文本重算或采用有明确语义的恢复方案。先验证新状态再替换，旧、新缓存并存造成的峰值必须记录。失败时只有确认旧状态仍有效才可继续，否则终止请求并标记失败。全量 prefill 后再裁剪不代表降低了全过程峰值。
-
-只有引擎在确认边界调用重建。调度器返回的是期望 B；实际日志必须记录切换是否成功以及真正生效的 B。
+`optimizer.policy.CostTable.switch_cost(context, old, new, action=...)` 根据上下文长度和切换类型查已测耗时。缺少该类型的记录时返回 `None`。仅用开发集标定。
 
 ## 6. 主流程的调用顺序（拟实现，成员 1）
 

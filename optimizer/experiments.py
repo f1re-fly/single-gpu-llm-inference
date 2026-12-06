@@ -145,7 +145,7 @@ class Experiment:
                                        "float32_matmul_precision": torch.get_float32_matmul_precision()},
                          "test_ids": [r["id"] for r in records if r["split"] == "test"],
                          "model_configuration_hashes": model_files,
-                         "memory_protocol": "Both models resident for every method; peak allocated, not reserved",
+                         "memory_protocol": "Both models resident; allocated peaks for full generation and individual budget switches",
                          "timing_protocol": "Synchronized generation wall time, includes prefill and control, excludes loading/tokenization",
                          "data_note": suite.get("data_note", "数据集路径记录在本次运行清单的套件配置中。")}
         manifest = self.output / "manifest.json"
@@ -184,16 +184,22 @@ class Experiment:
                             self.suite["budgets"], self.suite["ks"], self.table,
                             self.suite["hold_rounds"], self.suite["min_gain"], self.suite["horizon"])
             if method == "switch_check":
+                budgets = sorted(self.suite["budgets"])
+                start_index = budgets.index(B)
                 policy.decide = lambda state: (
-                    self.suite["budgets"][state["round_index"] % len(self.suite["budgets"])],
+                    budgets[(start_index + state["round_index"] + 1) % len(budgets)],
                     k, "forced switch for correctness validation")
-            result = run(self.runtime, inputs, config, policy, profile=profile, sinks=self.suite["sinks"])
+            result = run(self.runtime, inputs, config, policy, profile=profile, sinks=self.suite["sinks"],
+                         measure_switch_memory=True)
             tokens, rounds = result.token_ids, result.rounds
         synchronize(self.runtime.device)
         elapsed = time.perf_counter() - started
+        # A switch resets CUDA's peak counter. Recover the peaks from all preceding windows.
+        peak = max(torch.cuda.max_memory_allocated(),
+                   max((r.get("pre_switch_peak_allocated_bytes", 0) for r in rounds), default=0))
         return {"tokens": tokens, "rounds": rounds, "seconds": elapsed,
                 "output_tokens": len(tokens), "tokens_per_second": len(tokens) / elapsed,
-                "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "resident_bytes": before,
+                "peak_allocated_bytes": peak, "resident_bytes": before,
                 "method": method, "B": B, "k": k, "profiled": profile}
 
     def measurement(self, row, method, B, k, repeat, phase, profile=False):
@@ -233,8 +239,6 @@ class Experiment:
                              max(self.suite["ks"]), 0, "smoke")
 
     def calibrate(self):
-        from optimizer.cache import DraftCache, switch_budget
-        from optimizer.generation import synchronize
         dev = [r for r in self.records if r["split"] == "dev"]
         measurements, timings = [], {}
         for row in dev:
@@ -246,8 +250,17 @@ class Experiment:
                     for repeat in range(self.suite["repeats"]):
                         result = self.measurement(row, "fixed", B, k, repeat, "selection")
                         timings.setdefault((B, k), []).append(result["seconds"])
-        switches = []
-        for row in dev:
+        switches, trials = self.profile_budget_switches()
+        self.table = CostTable.fit(measurements, switches, {"fingerprint": self.identity, "fit_split": "dev"})
+        self.best = min(timings, key=lambda pair: sum(timings[pair]))
+        save_json(self.output / "calibration.json",
+                  {"table": self.table.to_dict(), "best_fixed": self.best, "switch_trials": trials})
+
+    def profile_budget_switches(self):
+        from optimizer.cache import DraftCache
+        from optimizer.generation import measure_budget_switch
+        switches, trials = [], []
+        for row in (r for r in self.records if r["split"] == "dev"):
             inputs = prepare_inputs(self.runtime, row["prompt"])
             confirmed = inputs["input_ids"][0].tolist()
             for old in self.suite["budgets"]:
@@ -255,20 +268,78 @@ class Experiment:
                     if old == new:
                         continue
                     samples = []
-                    for _ in range(self.suite["repeats"]):
+                    for repeat in range(self.suite["repeats"]):
                         session = DraftCache(self.runtime.draft, old, self.suite["sinks"])
                         session.prefill(confirmed)
-                        synchronize(self.runtime.device)
-                        started = time.perf_counter()
-                        replacement, _ = switch_budget(session, confirmed, new)
-                        synchronize(self.runtime.device)
-                        samples.append((time.perf_counter() - started) * 1000)
+                        replacement, stats = measure_budget_switch(
+                            session, confirmed, new, self.runtime.device, measure_memory=True)
+                        trials.append({"id": row["id"], "input_tokens": len(confirmed), "repeat": repeat,
+                                       "old_B": old, "new_B": new, "applied_B": replacement.budget, **stats})
+                        if stats["switch_success"]:
+                            samples.append(stats)
                         del replacement, session
-                    switches.append({"old_B": old, "new_B": new, "bucket": bucket(len(confirmed)),
-                                     "switch_ms": statistics.median(samples)})
-        self.table = CostTable.fit(measurements, switches, {"fingerprint": self.identity, "fit_split": "dev"})
-        self.best = min(timings, key=lambda pair: sum(timings[pair]))
-        save_json(self.output / "calibration.json", {"table": self.table.to_dict(), "best_fixed": self.best})
+                    if len(samples) == self.suite["repeats"]:
+                        switches.append({"old_B": old, "new_B": new, "bucket": bucket(len(confirmed)),
+                                         "action": samples[0]["switch_action"],
+                                         "switch_ms": statistics.median(s["switch_ms"] for s in samples)})
+        return switches, trials
+
+    def check_rebuild_recovery(self, row):
+        import torch
+        from unittest.mock import patch
+        from optimizer.cache import DraftCache
+
+        inputs = prepare_inputs(self.runtime, row["prompt"])
+        initial_B, k = min(self.suite["budgets"]), max(self.suite["ks"])
+        reference = self.execute(inputs, "ordinary")["tokens"]
+        prefill = DraftCache.prefill
+        injected = False
+
+        def fail_once_after_prefill(cache, confirmed):
+            nonlocal injected
+            prefill(cache, confirmed)
+            if cache.budget > initial_B and not injected:
+                injected = True
+                raise torch.OutOfMemoryError("Injected after allocation for rebuild validation")
+
+        with patch.object(DraftCache, "prefill", fail_once_after_prefill):
+            result = self.execute(inputs, "switch_check", initial_B, k)
+        failed = [i for i, r in enumerate(result["rounds"]) if not r["switch_success"]]
+        recovered = False
+        if len(failed) == 1:
+            round_index = failed[0]
+            event = result["rounds"][round_index]
+            recovered = (event["switch_action"] == "rebuild" and event["applied_B"] == initial_B
+                         and not event["rebuilt"] and round_index + 1 < len(result["rounds"]))
+        return {"id": row["id"], "injected_oom": injected, "recovered": recovered, **result,
+                "correct": result["tokens"] == reference, "reference_tokens": reference,
+                "first_difference": first_difference(reference, result["tokens"])}
+
+    def rebuild_check(self):
+        if len(self.suite["budgets"]) < 2:
+            raise ValueError("Cache rebuild validation requires at least two budgets")
+        _, trials = self.profile_budget_switches()
+        evidence = self.output / "rebuild_validation.json"
+        save_json(evidence, {"complete": False, "switch_trials": trials})
+        dev = [r for r in self.records if r["split"] == "dev"]
+        input_lengths = {r["id"]: r["input_tokens"] for r in trials}
+        shortest = min(dev, key=lambda r: input_lengths[r["id"]])
+        longest = max(dev, key=lambda r: input_lengths[r["id"]])
+        checks = [self.measurement(row, "switch_check", min(self.suite["budgets"]),
+                                   max(self.suite["ks"]), 0, "rebuild_check")
+                  for row in {r["id"]: r for r in (shortest, longest)}.values()]
+        recovery = self.check_rebuild_recovery(longest)
+        validated_rebuild = any(r["rebuilt"] for record in checks for r in record["rounds"])
+        actions = {s["switch_action"] for s in trials if s["switch_success"]}
+        complete = (len(checks) == 2 and validated_rebuild and {"resize_only", "prune", "rebuild"} <= actions
+                    and all(s["switch_success"] and "switch_peak_allocated_bytes" in s for s in trials)
+                    and all(r["switch_success"] for record in checks for r in record["rounds"])
+                    and recovery["injected_oom"] and recovery["recovered"] and recovery["correct"])
+        save_json(evidence, {"complete": complete, "switch_trials": trials,
+                             "successful_actions": sorted(actions), "validated_rebuild": validated_rebuild,
+                             "correct_input_ids": [record["id"] for record in checks], "recovery": recovery})
+        if not complete:
+            raise RuntimeError(f"Cache rebuild validation did not pass all checks: {evidence}")
 
     def load_calibration(self):
         data = read_json(self.output / "calibration.json")

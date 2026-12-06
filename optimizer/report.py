@@ -63,18 +63,25 @@ def summarize(output):
                        and fixed[(r["id"], r["repeat"])]["correct"]
                        and paired_tokens_match(r, fixed[(r["id"], r["repeat"])])]
         fixed_seconds = sum(r["seconds"] for r in fixed_pairs)
+        switch_peaks = [r["switch_peak_allocated_bytes"] for r in round_rows if "switch_peak_allocated_bytes" in r]
+        rebuild_extras = [r["switch_extra_allocated_bytes"] for r in round_rows
+                          if r["rebuilt"] and "switch_extra_allocated_bytes" in r]
         rows.append({"method": method, "runs": len(values), "correct_runs": sum(r["correct"] for r in values),
                      "paired_runs": len(valid), "speedup_vs_ordinary": base_seconds / seconds if seconds else None,
                      "speedup_vs_dev_best_fixed": sum(fixed[(r["id"], r["repeat"])]["seconds"] for r in fixed_pairs) / fixed_seconds if fixed_seconds else None,
                      "tokens_per_second": sum(r["output_tokens"] for r in valid) / seconds if seconds else None,
                      "mean_seconds": statistics.mean(r["seconds"] for r in values),
                      "max_peak_GiB": max(r["peak_allocated_bytes"] for r in values) / 2**30,
+                     "max_switch_peak_GiB": max(switch_peaks) / 2**30 if switch_peaks else None,
+                     "max_rebuild_extra_MiB": max(rebuild_extras) / 2**20 if rebuild_extras else None,
                      "acceptance": sum(r["accepted_tokens"] for r in round_rows) / proposed if proposed else None,
                      "mean_draft_kv_bytes": (statistics.mean(r["draft_kv_bytes"] for r in round_rows)
                                               if round_rows and all("draft_kv_bytes" in r for r in round_rows) else None),
                      "max_draft_kv_bytes": (max(r["draft_kv_bytes"] for r in round_rows)
                                             if round_rows and all("draft_kv_bytes" in r for r in round_rows) else None),
                      "rebuilds": sum(r["rebuilt"] for r in round_rows),
+                     "budget_only_switches": sum(r.get("switch_action") == "resize_only" and r["switch_success"]
+                                                 for r in round_rows),
                      "switch_failures": sum(not r["switch_success"] for r in round_rows),
                      "switch_ms": sum(r["switch_ms"] for r in round_rows),
                      "control_ms": sum(r["control_ms"] for r in round_rows)})
@@ -106,6 +113,7 @@ def summarize(output):
 <h1>单卡推理实验结果</h1><p><strong>状态：{'全部实验完成且输出一致' if complete else '未完成或存在失败：不能作为最终结论'}</strong></p><p>加速比 = 相同输入与重复编号下对照方法总耗时 / 当前方法总耗时；大于 1 才表示加速。仅纳入 token 完全一致的配对结果。固定参数对照仅根据 dev 选择。</p>
 <p><strong>计算精度：{html.escape(precision_label)}</strong>。加速比仅适用于此精度组合；目标 FP32 结果不能解释为 FP16 部署加速。FP32 目标权重由已加载的 FP16 权重转换，未恢复原检查点的额外精度。</p>
 <p>计时包括预填充、草稿生成、目标校验、控制和重建，不包括模型加载与分词。所有方法均同时驻留两个模型，因此这里的普通解码显存不能代表仅加载目标模型的最低显存。草稿缓存压缩不降低目标缓存，完整预填充和重建也可能增加峰值。</p>
+<p>报告同时记录整段生成峰值、切换期间峰值，以及成功重建时相对切换前的最大显存增量。三者均按 CUDA 已分配显存统计。预算只改上限时计为 budget_only_switches。</p>
 <p>{html.escape(data_note)} 逐输入重复波动见 per_prompt.json。本报告测量单请求生成耗时和显存。</p>
 <div class="scroll"><table><tr>{''.join('<th>'+h+'</th>' for h in headers)}</tr>{body}</table></div>
 <p>GPU：{html.escape(manifest['gpu'])}；PyTorch：{html.escape(manifest['torch'])}；Transformers：{html.escape(manifest['transformers'])}</p>

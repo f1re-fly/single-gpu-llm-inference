@@ -4,7 +4,7 @@ import time
 
 from engine.full_cache_session import FullCacheSession, greedy_options
 from engine.speculation import DecodeResult, select_commit
-from optimizer.cache import DraftCache, switch_budget
+from optimizer.cache import DraftCache, budget_switch_action, switch_budget
 
 
 def synchronize(device):
@@ -13,7 +13,34 @@ def synchronize(device):
         torch.cuda.synchronize(device)
 
 
-def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=None):
+def measure_budget_switch(session, confirmed, budget, device, *, measure_memory=False):
+    import torch
+    action = budget_switch_action(session.budget, budget, len(session.positions), session.cached_length)
+    cuda = torch.cuda if measure_memory and str(device).startswith("cuda") else None
+    synchronize(device)
+    memory = {}
+    if cuda is not None:
+        memory["pre_switch_peak_allocated_bytes"] = cuda.max_memory_allocated(device)
+        before = cuda.memory_allocated(device)
+        cuda.reset_peak_memory_stats(device)
+    started = time.perf_counter()
+    success, rebuilt = True, False
+    try:
+        session, rebuilt = switch_budget(session, confirmed, budget)
+    except torch.OutOfMemoryError:
+        success = False
+    synchronize(device)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if cuda is not None:
+        peak = cuda.max_memory_allocated(device)
+        memory.update(switch_before_allocated_bytes=before, switch_peak_allocated_bytes=peak,
+                      switch_extra_allocated_bytes=peak - before)
+    return session, {"switch_action": action, "switch_ms": elapsed_ms,
+                     "switch_success": success, "rebuilt": rebuilt, **memory}
+
+
+def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=None,
+        measure_switch_memory=False):
     import torch
     ids = inputs["input_ids"]
     mask = inputs.get("attention_mask")
@@ -38,25 +65,21 @@ def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=Non
         started = time.perf_counter()
         state = {"B": draft.budget, "k": k, "round_index": len(rounds),
                  "context_tokens": len(confirmed),
+                 "draft_retained_positions": len(draft.positions),
+                 "draft_processed_positions": draft.cached_length,
                  "remaining": config.max_new_tokens - (len(confirmed) - initial)}
         B, k, reason = policy.decide(state)
         if type(k) is not int or k <= 0:
             raise ValueError("Policy k must be a positive integer")
         controlled = time.perf_counter()
-        old_B = draft.budget
-        switch_ms, success, rebuild = 0.0, True, False
-        if B != old_B:
-            # Real synchronized switching cost is part of total generation time.
-            synchronize(runtime.device)
-            switch_start = time.perf_counter()
-            try:
-                draft, rebuild = switch_budget(draft, confirmed, B)
+        switch = {"switch_action": "none", "switch_ms": 0.0, "switch_success": True, "rebuilt": False}
+        if B != draft.budget:
+            draft, switch = measure_budget_switch(draft, confirmed, B, runtime.device,
+                                                 measure_memory=measure_switch_memory)
+            if switch["switch_success"]:
                 policy.switched(len(rounds))
-            except torch.OutOfMemoryError:
-                success = False
+            else:
                 reason += "; switch OOM: retained valid old state"
-            synchronize(runtime.device)
-            switch_ms = (time.perf_counter() - switch_start) * 1000
         candidates = []
         for _ in range(min(k, state["remaining"])):
             token = draft.predict(confirmed + candidates)
@@ -80,9 +103,9 @@ def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=Non
             "candidate_token_ids": candidates,
             "target_cache_tokens": target.cached_length,
             "control_ms": (controlled - started) * 1000,
-            "switch_ms": switch_ms, "switch_success": success, "rebuilt": rebuild,
             "decision_reason": reason,
             "round_ms": (time.perf_counter() - started) * 1000 if profile else None,
+            **switch,
             **draft.stats(),
         })
         if committed.eos:

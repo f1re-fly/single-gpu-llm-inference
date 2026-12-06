@@ -2,6 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 try:
     import torch
@@ -84,8 +85,11 @@ class SparseTensorTests(unittest.TestCase):
         self.assertTrue(rebuilt)
         self.assertEqual(small.positions, old_positions)
         self.assertEqual(large.cached_length, len(prefix) - 1)
-        self.assertEqual(len(large.positions), 6)
-        same, rebuilt = switch_budget(large, prefix, 2)
+        self.assertEqual(large.positions, [0, 2, 3, 4, 5, 6])
+        fresh = DraftCache(runtime.draft, 6, 1)
+        fresh.prefill(prefix)
+        torch.testing.assert_close(large._forward(prefix), fresh._forward(prefix))
+        same, rebuilt = switch_budget(large, prefix + [17], 2)
         self.assertIs(same, large); self.assertFalse(rebuilt)
         self.assertEqual(len(same.positions), 2)
 
@@ -103,6 +107,32 @@ class SparseTensorTests(unittest.TestCase):
             self.assertEqual(result.token_ids, expected)
             self.assertTrue(all(r["retained_positions"] <= r["applied_B"] for r in result.rounds))
         self.assertTrue(any(r["rebuilt"] for r in result.rounds))
+
+    def test_real_tensors_continue_after_injected_rebuild_oom(self):
+        runtime = self.build("sdpa")
+        ids = [1, 5, 5, 7, 9, 11, 13, 15, 17]
+        inputs = {"input_ids": torch.tensor([ids]), "attention_mask": torch.ones((1, len(ids)), dtype=torch.long)}
+        config = SimpleNamespace(max_new_tokens=10, num_assistant_tokens=2)
+        expected = generate_ordinary(runtime, inputs, config)
+        policy = Policy("joint", 3, 2, [3, 6], [2])
+        policy.decide = lambda state: (6, 2, "forced expansion")
+        real_prefill = DraftCache.prefill
+        injected = False
+
+        def fail_once_after_allocation(cache, prefix):
+            nonlocal injected
+            real_prefill(cache, prefix)
+            if cache.budget == 6 and not injected:
+                injected = True
+                raise torch.OutOfMemoryError("injected after replacement allocated real tensors")
+
+        with patch.object(DraftCache, "prefill", fail_once_after_allocation):
+            result = run(runtime, inputs, config, policy, sinks=1)
+        self.assertTrue(injected)
+        self.assertFalse(result.rounds[0]["switch_success"])
+        self.assertEqual(result.rounds[0]["applied_B"], 3)
+        self.assertTrue(any(r["rebuilt"] and r["applied_B"] == 6 for r in result.rounds[1:]))
+        self.assertEqual(result.token_ids, expected)
 
 
 if __name__ == "__main__":

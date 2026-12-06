@@ -9,7 +9,8 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["plan", "status", "all", "smoke", "calibrate", "benchmark", "report"],
+    parser.add_argument("--mode",
+                        choices=["plan", "status", "all", "smoke", "rebuild", "calibrate", "benchmark", "report"],
                         default="all")
     parser.add_argument("--suite", default="configs/project.json")
     parser.add_argument("--output", default="results/final")
@@ -37,6 +38,8 @@ def main():
     experiment = Experiment(suite, config, records, root, args.output)
     if args.mode in {"all", "smoke"}:
         experiment.smoke()
+    if args.mode == "rebuild":
+        experiment.rebuild_check()
     if args.mode in {"all", "calibrate"}:
         experiment.calibrate()
     if args.mode in {"all", "benchmark"}:

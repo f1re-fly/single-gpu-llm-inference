@@ -46,9 +46,10 @@ class DraftCache:
         # Allocate first, then replace: an allocation failure leaves old cache intact.
         keys = [x.index_select(-2, index) for x in self.cache.key_cache]
         values = [x.index_select(-2, index) for x in self.cache.value_cache]
+        positions = [self.positions[i] for i in indices]
         self.cache.key_cache, self.cache.value_cache = keys, values
-        self.positions = [self.positions[i] for i in indices]
-        self.cache._seen_tokens = len(self.positions)
+        self.positions = positions
+        self.cache._seen_tokens = len(positions)
 
     def crop(self, logical_length):
         if not 0 <= logical_length <= self.cached_length:
@@ -119,14 +120,30 @@ class DraftCache:
             return int(logits.argmax().item())
 
 
+def budget_switch_action(old, new, retained, processed):
+    if old == new:
+        return "none"
+    if new is not None and (old is None or new < old):
+        return "prune" if retained > new else "resize_only"
+    return "resize_only" if retained == processed else "rebuild"
+
+
 def switch_budget(session, confirmed, budget):
-    """Rebuild on expansion; old state remains valid until replacement succeeds."""
+    """Change the budget at a confirmed boundary, replacing the cache only when needed."""
+    if budget is not None and (type(budget) is not int or budget <= 0):
+        raise ValueError("Invalid cache budget")
     if budget == session.budget:
         return session, False
     if session.selector is not None:
         raise ValueError("Query-history comparison uses a fixed B; start a fresh request to change it")
-    shrinking = budget is not None and (session.budget is None or budget < session.budget)
-    if shrinking:
+    processed = session.cached_length
+    if processed >= len(confirmed) or session.processed_ids != confirmed[:processed]:
+        raise ValueError("Cache switch requires a confirmed prefix and a pending token")
+    action = budget_switch_action(session.budget, budget, len(session.positions), processed)
+    if action == "resize_only":
+        session.budget = budget
+        return session, False
+    if action == "prune":
         old_budget = session.budget
         try:
             session.budget = budget
@@ -137,4 +154,8 @@ def switch_budget(session, confirmed, budget):
         return session, False
     replacement = DraftCache(session.model, budget, session.sinks)
     replacement.prefill(confirmed)
+    prefix = confirmed[:-1]
+    positions = keep_indices(range(len(prefix)), budget, session.sinks)
+    if replacement.processed_ids != prefix or replacement.positions != positions:
+        raise RuntimeError("Rebuilt cache does not match the confirmed prefix and budget")
     return replacement, True
