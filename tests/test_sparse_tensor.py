@@ -93,6 +93,23 @@ class SparseTensorTests(unittest.TestCase):
         self.assertIs(same, large); self.assertFalse(rebuilt)
         self.assertEqual(len(same.positions), 2)
 
+    def test_chunked_rebuild_matches_full_rebuild_kv_and_next_logits(self):
+        prefix = [1, 3, 5, 7, 9, 11, 13, 15]
+        for backend in ("eager", "sdpa"):
+            with self.subTest(backend=backend):
+                runtime = self.build(backend)
+                old = DraftCache(runtime.draft, 3, 1)
+                old.prefill(prefix)
+                full, _ = switch_budget(old, prefix, 6)
+                chunked, rebuilt = switch_budget(old, prefix, 6, rebuild_chunk_tokens=3)
+                self.assertTrue(rebuilt)
+                self.assertEqual(chunked.positions, full.positions)
+                self.assertEqual(chunked.cached_length, len(prefix) - 1)
+                for name in ("key_cache", "value_cache"):
+                    torch.testing.assert_close(getattr(chunked.cache, name), getattr(full.cache, name),
+                                               atol=1e-5, rtol=1e-5)
+                torch.testing.assert_close(chunked._forward(prefix), full._forward(prefix), atol=1e-5, rtol=1e-5)
+
     def test_compressed_decode_and_forced_budget_changes_match_target(self):
         runtime = self.build("sdpa")
         ids = [1, 5, 5, 7, 9, 11, 13, 15, 17]
@@ -102,11 +119,13 @@ class SparseTensorTests(unittest.TestCase):
         class ForcedPolicy(Policy):
             def decide(self, state):
                 return (3 if state["round_index"] % 2 == 0 else 6), 4, "test forced switching"
-        for policy in (Policy("fixed", 3, 4, [3, 6], [4]), ForcedPolicy("joint", 3, 4, [3, 6], [4])):
-            result = run(runtime, inputs, config, policy, sinks=1)
+        for policy, chunk_tokens in ((Policy("fixed", 3, 4, [3, 6], [4]), None),
+                                     (ForcedPolicy("joint", 3, 4, [3, 6], [4]), None),
+                                     (ForcedPolicy("joint", 3, 4, [3, 6], [4]), 3)):
+            result = run(runtime, inputs, config, policy, sinks=1, rebuild_chunk_tokens=chunk_tokens)
             self.assertEqual(result.token_ids, expected)
             self.assertTrue(all(r["retained_positions"] <= r["applied_B"] for r in result.rounds))
-        self.assertTrue(any(r["rebuilt"] for r in result.rounds))
+        self.assertTrue(any((r.get("rebuild_prefill_chunks") or 0) > 1 for r in result.rounds))
 
     def test_real_tensors_continue_after_injected_rebuild_oom(self):
         runtime = self.build("sdpa")
@@ -119,9 +138,9 @@ class SparseTensorTests(unittest.TestCase):
         real_prefill = DraftCache.prefill
         injected = False
 
-        def fail_once_after_allocation(cache, prefix):
+        def fail_once_after_allocation(cache, prefix, *, chunk_tokens=None):
             nonlocal injected
-            real_prefill(cache, prefix)
+            real_prefill(cache, prefix, chunk_tokens=chunk_tokens)
             if cache.budget == 6 and not injected:
                 injected = True
                 raise torch.OutOfMemoryError("injected after replacement allocated real tensors")

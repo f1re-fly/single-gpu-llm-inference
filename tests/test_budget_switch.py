@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from optimizer.cache import DraftCache, switch_budget
 from optimizer.experiments import Experiment, read_json
@@ -21,6 +21,40 @@ def session(budget, processed, positions):
 
 
 class BudgetSwitchTests(unittest.TestCase):
+    def test_chunked_rebuild_keeps_history_until_one_final_prune(self):
+        confirmed = [1, 2, 3, 4, 5, 6, 7]
+        old = session(2, confirmed[:-1], [0, 5])
+        replacement = object.__new__(DraftCache)
+        replacement.budget, replacement.selector, replacement.processed_ids = 4, None, []
+        replacement._forward = Mock(side_effect=lambda prefix: setattr(replacement, "processed_ids", prefix))
+        replacement.prune = Mock(side_effect=lambda: setattr(replacement, "positions", [0, 3, 4, 5]))
+        events = Mock(forward=replacement._forward, prune=replacement.prune)
+        torch = SimpleNamespace(OutOfMemoryError=FakeOutOfMemoryError)
+        with patch.dict(sys.modules, {"torch": torch}), patch("optimizer.cache.DraftCache", return_value=replacement):
+            active, stats = measure_budget_switch(old, confirmed, 4, "cpu", rebuild_chunk_tokens=4)
+        self.assertIs(active, replacement)
+        self.assertEqual(events.mock_calls, [call.forward([1, 2, 3, 4]), call.forward([1, 2, 3, 4, 5, 6]),
+                                              call.prune()])
+        self.assertEqual(stats["rebuild_prefill_chunks"], 2)
+        self.assertEqual(old.positions, [0, 5])
+
+    def test_oom_in_second_prefill_chunk_keeps_old_cache(self):
+        confirmed = [1, 2, 3, 4, 5, 6, 7]
+        old = session(2, confirmed[:-1], [0, 5])
+        replacement = object.__new__(DraftCache)
+        replacement.selector, replacement.processed_ids = None, []
+        replacement._forward = Mock(side_effect=[None, FakeOutOfMemoryError("injected in second chunk")])
+        replacement.prune = Mock()
+        torch = SimpleNamespace(OutOfMemoryError=FakeOutOfMemoryError)
+        with patch.dict(sys.modules, {"torch": torch}), patch("optimizer.cache.DraftCache", return_value=replacement):
+            active, stats = measure_budget_switch(old, confirmed, 4, "cpu", rebuild_chunk_tokens=4)
+        self.assertIs(active, old)
+        self.assertEqual((old.budget, old.positions), (2, [0, 5]))
+        self.assertFalse(stats["switch_success"])
+        self.assertIsNone(stats["rebuild_prefill_chunks"])
+        self.assertEqual(replacement._forward.call_count, 2)
+        replacement.prune.assert_not_called()
+
     def test_expansion_reuses_complete_history_without_allocating(self):
         old = session(3, [1, 2, 3], [0, 1, 2])
         positions = old.positions

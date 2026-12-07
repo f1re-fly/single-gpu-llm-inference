@@ -56,6 +56,20 @@ CUDA 从切换前重新累计该阶段峰值。阶段增量等于阶段峰值减
 
 114 token 的输入在预算双向切换中均复用现有缓存。2440 token 的输入从 128 扩至 512 时需要重建，3 次耗时的中位数为 130.66 ms。一次独立的异常注入测试在第 0 轮回退到 128，在第 2 轮成功重建至 512，最终 64 个输出 token 均与参考一致。表内时间和显存仅统计正常切换，端到端加速由完整策略基准另行评估。
 
+### 分块重建对照
+
+参考 Sarathi-Serve 的分块预填充，只在草稿缓存扩容需要重算时把确认前缀拆成小块。每块仍可读取前面已生成的完整 KV，处理完前缀后再按预算裁剪。该对照保留单请求执行方式，研究能否减少重建阶段的峰值显存。达到相同预算所需的最终 KV 大小一致，较小的块也可能增加前向调用开销。[Sarathi-Serve（OSDI 2024）](https://www.usenix.org/conference/osdi24/presentation/agrawal)
+
+从同一版本的项目根目录，在同一台 GPU 上依次运行。
+
+```bash
+python run_project.py --mode rebuild --suite configs/project_target_fp32.json --output results/rebuild_full
+python run_project.py --mode rebuild --suite configs/project_target_fp32.json --rebuild-chunk-tokens 512 --output results/rebuild_512
+python run_project.py --mode rebuild --suite configs/project_target_fp32.json --rebuild-chunk-tokens 1024 --output results/rebuild_1024
+```
+
+先检查每份 `rebuild_validation.json` 的 `complete`，再比较 `switch_trials` 中 `switch_action` 为 `rebuild` 的同一输入、预算方向和重复编号。用 `rebuild_prefill_chunks` 确认发生了分块，用 `switch_ms`、`switch_peak_allocated_bytes` 和 `switch_extra_allocated_bytes` 比较耗时、峰值和增量。专项验收沿用逐 token 比对和注入显存不足后的回退检查。套件也可直接设置 `rebuild_chunk_tokens`。运行标定和正式测量时使用同样的块大小，以保证成本表与执行方式一致。
+
 ## 比较哪些方法
 
 | 标识 | 含义 |

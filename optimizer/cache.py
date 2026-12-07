@@ -99,12 +99,18 @@ class DraftCache:
         self.processed_ids = list(sequence)
         return result.logits
 
-    def prefill(self, confirmed):
+    def prefill(self, confirmed, *, chunk_tokens=None):
+        if chunk_tokens is not None and (type(chunk_tokens) is not int or chunk_tokens <= 0):
+            raise ValueError("Prefill chunk size must be a positive integer")
         # Leave the last confirmed token pending, as required by predict().
         prefix = list(confirmed[:-1])
         if self.selector is not None:
             self.anchors = self.selector.plan(prefix, self.budget, self.sinks)
         if prefix:
+            if chunk_tokens is not None:
+                # Keep all causal history available until the last chunk is processed.
+                for end in range(self.cached_length + chunk_tokens, len(prefix), chunk_tokens):
+                    self._forward(prefix[:end])
             self._forward(prefix)
         self.prune()
 
@@ -128,7 +134,7 @@ def budget_switch_action(old, new, retained, processed):
     return "resize_only" if retained == processed else "rebuild"
 
 
-def switch_budget(session, confirmed, budget):
+def switch_budget(session, confirmed, budget, *, rebuild_chunk_tokens=None):
     """Change the budget at a confirmed boundary, replacing the cache only when needed."""
     if budget is not None and (type(budget) is not int or budget <= 0):
         raise ValueError("Invalid cache budget")
@@ -153,7 +159,7 @@ def switch_budget(session, confirmed, budget):
             raise
         return session, False
     replacement = DraftCache(session.model, budget, session.sinks)
-    replacement.prefill(confirmed)
+    replacement.prefill(confirmed, chunk_tokens=rebuild_chunk_tokens)
     prefix = confirmed[:-1]
     positions = keep_indices(range(len(prefix)), budget, session.sinks)
     if replacement.processed_ids != prefix or replacement.positions != positions:

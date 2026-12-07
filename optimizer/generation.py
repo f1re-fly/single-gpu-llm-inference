@@ -13,7 +13,8 @@ def synchronize(device):
         torch.cuda.synchronize(device)
 
 
-def measure_budget_switch(session, confirmed, budget, device, *, measure_memory=False):
+def measure_budget_switch(session, confirmed, budget, device, *, measure_memory=False,
+                          rebuild_chunk_tokens=None):
     import torch
     action = budget_switch_action(session.budget, budget, len(session.positions), session.cached_length)
     cuda = torch.cuda if measure_memory and str(device).startswith("cuda") else None
@@ -26,7 +27,7 @@ def measure_budget_switch(session, confirmed, budget, device, *, measure_memory=
     started = time.perf_counter()
     success, rebuilt = True, False
     try:
-        session, rebuilt = switch_budget(session, confirmed, budget)
+        session, rebuilt = switch_budget(session, confirmed, budget, rebuild_chunk_tokens=rebuild_chunk_tokens)
     except torch.OutOfMemoryError:
         success = False
     synchronize(device)
@@ -35,12 +36,18 @@ def measure_budget_switch(session, confirmed, budget, device, *, measure_memory=
         peak = cuda.max_memory_allocated(device)
         memory.update(switch_before_allocated_bytes=before, switch_peak_allocated_bytes=peak,
                       switch_extra_allocated_bytes=peak - before)
+    chunks = None
+    if rebuilt:
+        prefix_length = len(confirmed) - 1
+        chunk_size = rebuild_chunk_tokens or prefix_length
+        chunks = (prefix_length + chunk_size - 1) // chunk_size
     return session, {"switch_action": action, "switch_ms": elapsed_ms,
-                     "switch_success": success, "rebuilt": rebuilt, **memory}
+                     "switch_success": success, "rebuilt": rebuilt,
+                     "rebuild_prefill_chunks": chunks, **memory}
 
 
 def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=None,
-        measure_switch_memory=False):
+        measure_switch_memory=False, rebuild_chunk_tokens=None):
     import torch
     ids = inputs["input_ids"]
     mask = inputs.get("attention_mask")
@@ -74,8 +81,9 @@ def run(runtime, inputs, config, policy, *, profile=False, sinks=4, selector=Non
         controlled = time.perf_counter()
         switch = {"switch_action": "none", "switch_ms": 0.0, "switch_success": True, "rebuilt": False}
         if B != draft.budget:
-            draft, switch = measure_budget_switch(draft, confirmed, B, runtime.device,
-                                                 measure_memory=measure_switch_memory)
+            draft, switch = measure_budget_switch(
+                draft, confirmed, B, runtime.device, measure_memory=measure_switch_memory,
+                rebuild_chunk_tokens=rebuild_chunk_tokens)
             if switch["switch_success"]:
                 policy.switched(len(rounds))
             else:

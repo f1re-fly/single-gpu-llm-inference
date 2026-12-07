@@ -14,7 +14,14 @@ def main():
                         default="all")
     parser.add_argument("--suite", default="configs/project.json")
     parser.add_argument("--output", default="results/final")
+    parser.add_argument("--rebuild-chunk-tokens", type=int,
+                        help="maximum prefill tokens per forward when rebuilding a draft cache")
     args = parser.parse_args()
+    if args.rebuild_chunk_tokens is not None:
+        if args.rebuild_chunk_tokens <= 0:
+            parser.error("--rebuild-chunk-tokens must be positive")
+        if args.mode in {"status", "report"}:
+            parser.error("--rebuild-chunk-tokens requires a mode that loads the suite")
     root = Path(__file__).resolve().parent
     if Path.cwd().resolve() != root:
         parser.error("Run from the project root directory")
@@ -32,6 +39,8 @@ def main():
         if check.returncode:
             return check.returncode
     suite, config, records = load_suite(args.suite)
+    if args.rebuild_chunk_tokens is not None:
+        suite["rebuild_chunk_tokens"] = args.rebuild_chunk_tokens
     if args.mode == "plan":
         print(json.dumps(benchmark_plan(suite, config, records), indent=2))
         return 0

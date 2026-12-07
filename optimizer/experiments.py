@@ -52,6 +52,9 @@ def load_suite(path):
         raise ValueError("Invalid controller margin or sink count")
     if "data_note" in suite and (not isinstance(suite["data_note"], str) or not suite["data_note"].strip()):
         raise ValueError("data_note must be a nonempty string")
+    chunk_tokens = suite.get("rebuild_chunk_tokens")
+    if chunk_tokens is not None and (type(chunk_tokens) is not int or chunk_tokens <= 0):
+        raise ValueError("rebuild_chunk_tokens must be a positive integer")
     config, _ = load_config(path.parent / suite["inference_config"])
     config = dataclasses.replace(config, max_new_tokens=suite["max_new_tokens"])
     data_path = path.parent / suite["dataset"]
@@ -99,6 +102,7 @@ def benchmark_plan(suite, config, records):
         "max_new_tokens": config.max_new_tokens,
         "budgets": suite["budgets"],
         "ks": suite["ks"],
+        "rebuild_chunk_tokens": suite.get("rebuild_chunk_tokens"),
         "sample_ids": sample_ids,
         "methods": BENCHMARK_METHODS,
         "repeats": suite["repeats"],
@@ -190,7 +194,7 @@ class Experiment:
                     budgets[(start_index + state["round_index"] + 1) % len(budgets)],
                     k, "forced switch for correctness validation")
             result = run(self.runtime, inputs, config, policy, profile=profile, sinks=self.suite["sinks"],
-                         measure_switch_memory=True)
+                         measure_switch_memory=True, rebuild_chunk_tokens=self.suite.get("rebuild_chunk_tokens"))
             tokens, rounds = result.token_ids, result.rounds
         synchronize(self.runtime.device)
         elapsed = time.perf_counter() - started
@@ -260,6 +264,7 @@ class Experiment:
         from optimizer.cache import DraftCache
         from optimizer.generation import measure_budget_switch
         switches, trials = [], []
+        chunk_tokens = self.suite.get("rebuild_chunk_tokens")
         for row in (r for r in self.records if r["split"] == "dev"):
             inputs = prepare_inputs(self.runtime, row["prompt"])
             confirmed = inputs["input_ids"][0].tolist()
@@ -272,7 +277,8 @@ class Experiment:
                         session = DraftCache(self.runtime.draft, old, self.suite["sinks"])
                         session.prefill(confirmed)
                         replacement, stats = measure_budget_switch(
-                            session, confirmed, new, self.runtime.device, measure_memory=True)
+                            session, confirmed, new, self.runtime.device, measure_memory=True,
+                            rebuild_chunk_tokens=chunk_tokens)
                         trials.append({"id": row["id"], "input_tokens": len(confirmed), "repeat": repeat,
                                        "old_B": old, "new_B": new, "applied_B": replacement.budget, **stats})
                         if stats["switch_success"]:
@@ -295,9 +301,9 @@ class Experiment:
         prefill = DraftCache.prefill
         injected = False
 
-        def fail_once_after_prefill(cache, confirmed):
+        def fail_once_after_prefill(cache, confirmed, *, chunk_tokens=None):
             nonlocal injected
-            prefill(cache, confirmed)
+            prefill(cache, confirmed, chunk_tokens=chunk_tokens)
             if cache.budget > initial_B and not injected:
                 injected = True
                 raise torch.OutOfMemoryError("Injected after allocation for rebuild validation")
@@ -320,7 +326,8 @@ class Experiment:
             raise ValueError("Cache rebuild validation requires at least two budgets")
         _, trials = self.profile_budget_switches()
         evidence = self.output / "rebuild_validation.json"
-        save_json(evidence, {"complete": False, "switch_trials": trials})
+        report = {"rebuild_chunk_tokens": self.suite.get("rebuild_chunk_tokens"), "switch_trials": trials}
+        save_json(evidence, {**report, "complete": False})
         dev = [r for r in self.records if r["split"] == "dev"]
         input_lengths = {r["id"]: r["input_tokens"] for r in trials}
         shortest = min(dev, key=lambda r: input_lengths[r["id"]])
@@ -335,7 +342,7 @@ class Experiment:
                     and all(s["switch_success"] and "switch_peak_allocated_bytes" in s for s in trials)
                     and all(r["switch_success"] for record in checks for r in record["rounds"])
                     and recovery["injected_oom"] and recovery["recovered"] and recovery["correct"])
-        save_json(evidence, {"complete": complete, "switch_trials": trials,
+        save_json(evidence, {**report, "complete": complete,
                              "successful_actions": sorted(actions), "validated_rebuild": validated_rebuild,
                              "correct_input_ids": [record["id"] for record in checks], "recovery": recovery})
         if not complete:
