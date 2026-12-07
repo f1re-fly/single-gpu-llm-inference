@@ -10,7 +10,6 @@ models/
 *.pt
 *.pth
 results/
-artifacts/
 *.log
 .DS_Store
 Thumbs.db

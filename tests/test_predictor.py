@@ -1,4 +1,4 @@
-"""Member 4 acceptance tests: causal cost predictor and request level split."""
+"""Acceptance tests for the cost predictor and the request level split."""
 
 import unittest
 from pathlib import Path

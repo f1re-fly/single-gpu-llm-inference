@@ -9,7 +9,7 @@
 | 1 推理引擎 | 待填写 | `feature/generation-loop` | 待认领 | 2、5、6 |
 | 2 草稿缓存 | 待填写 | `feature/draft-cache` | 待认领 | 1、6 |
 | 3 基线策略 | 待填写 | `feature/baseline-policies` | 待认领 | 5、8 |
-| 4 成本预测 | **请填写姓名** | `feature/cost-predictor` | 开发中 | 5、8 |
+| 4 成本预测 | 彭博 | `feature/cost-predictor` | 开发中 | 5、8 |
 | 5 联合调度 | 程煜 | `feature/joint-controller` | 开发中 | 1、4、6 |
 | 6 预算重建 | 待填写 | `feature/cache-rebuild` | 待认领 | 1、2、9 |
 | 7 数据与正确性 | 待填写 | `feature/validation` | 待认领 | 1、2、8 |
@@ -47,8 +47,6 @@
 - 输出：`predictor/` 接口、处理程序、示例数据及缺失配置回退逻辑。
 - 验收：不读取未来接受结果或真实剩余长度；划分无请求泄漏；候选缺数据时显式返回未知或回退。模拟数据仅验证流程，不能用于效果结论。
 - 交接：向 5 提供预测；收到真实数据后再校准并验证排序与运行开销。
-
-> 当前状态：`optimizer/predictor.py` 已提供 `Estimate` / `CostPredictor` / `split_requests`，`scripts/validate_predictor.py` 给出误差、排序、切换代价与预测开销的离线评估，`tests/test_predictor.py` 覆盖回退阶梯与请求级划分。真实 GPU 标定数据尚未到手，因此暂无实测误差结论。详见 [PREDICTOR](PREDICTOR.md)。
 
 ## 成员 5：可独立测试的控制器
 
