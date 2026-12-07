@@ -1,11 +1,11 @@
-"""Offline validation of the member 4 cost predictor.
+"""Offline validation of the cost predictor.
 
 Fits the predictor on one set of requests and scores it on a disjoint set, so the
 numbers describe held-out error instead of the fit residual.
 
     python -m scripts.validate_predictor --records results/final/records/calibration --output results/predictor
-    python -m scripts.validate_predictor --records artifacts/mock/records/calibration \
-        --switches artifacts/mock/switch_trials.json --output artifacts/mock/predictor
+    python -m scripts.validate_predictor --records results/mock/records/calibration \
+        --switches results/mock/switch_trials.json --output results/mock/predictor
 
 Scored quantities:
 

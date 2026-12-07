@@ -1,4 +1,4 @@
-"""Causal round-cost predictor for adaptive speculative decoding (member 4).
+"""Causal round-cost predictor for adaptive speculative decoding.
 
 Contract with the rest of the system (docs/interfaces.md section 3):
 

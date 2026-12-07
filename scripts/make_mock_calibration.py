@@ -1,4 +1,4 @@
-"""Generate clearly-labelled SYNTHETIC calibration logs for the member 4 pipeline.
+"""Generate clearly-labelled SYNTHETIC calibration logs for the predictor pipeline.
 
 The repository does not ship GPU measurement logs (``results/`` is git ignored),
 so this script produces round-level records in exactly the shape the real
@@ -14,7 +14,7 @@ draft accuracy but cost more maintenance time, and longer drafts emit more token
 per round while accepting less often per candidate. The predictor therefore has a
 real trade-off to rank, instead of a single configuration dominating everywhere.
 
-    python -m scripts.make_mock_calibration --output artifacts/mock --seed 0
+    python -m scripts.make_mock_calibration --output results/mock --seed 0
 """
 
 from __future__ import annotations
@@ -183,7 +183,7 @@ def main(argv=None):
 
 本目录由 `python -m scripts.make_mock_calibration --output {args.output} --seed {args.seed}` 生成。
 
-- 用途：在没有 GPU 实测评测日志时，验证成员 4 预测器的拟合、按请求划分、误差与排序评估流程能否跑通。
+- 用途：在没有 GPU 实测评测日志时，验证预测器的拟合、按请求划分、误差与排序评估流程能否跑通。
 - 性质：**全部为合成数据**，每条记录带 `"synthetic": true`。任何由此得到的误差、排序一致性或加速数字都不能作为实验结果引用。
 - 内容：{len(REQUESTS)} 个请求 × {len(BUDGETS)} 个 B × {len(KS)} 个 k = {written} 份逐轮记录；另有 {len(trials)} 条切换耗时试验。
 
