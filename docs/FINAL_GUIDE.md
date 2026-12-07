@@ -54,6 +54,13 @@ python -m scripts.vllm_token_check compare results/vllm-check/ordinary_c1.json \
 
 采集和比较失败时会保留对应样本、重复编号和错误，输出不一致时记录首个差异位置。正式计时沿用原始压测配置，逐 token 采集结果用于正确性验收。将采集文件、比较报告、启动参数和原始压测包交给成员 9。 [现有原始包索引](../presentation-data/sources.csv)
 
+原始 ZIP 可放在仓库内的 `results/member8-vllm/archives/`。下列命令校验 SHA-256 和包内汇总。可以重复传入 `--archive` 指定本次验收的包。
+
+```bash
+python -m scripts.verify_run_archives --archive-dir results/member8-vllm/archives \
+    --output results/member8-vllm/archive-audit.json
+```
+
 ## 比较哪些方法
 
 | 标识 | 含义 |
