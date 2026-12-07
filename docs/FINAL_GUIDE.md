@@ -34,6 +34,26 @@ nohup python -u run_project.py --mode all > project_run.log 2>&1 &
 
 公开负载有独立的 [FP16 配置](../configs/project_public.json) 和 [目标 FP32 配置](../configs/project_public_target_fp32.json)。每套安排 12 条测试输入、九种方法、三次重复，共 324 项正式测量，输出上限为 128 token。使用 `--suite` 选择配置，并为本次运行指定新的 `--output`。来源及分词长度见 [数据说明](../data/README.md)。
 
+## vLLM 服务的逐 token 验收
+
+已有 [T4 实测汇总](../presentation-data/README.md) 使用 vLLM 0.8.5。针对公开任务和已知差异样例，保留当时的提示词、生成上限、请求接口和并发。用同一套模型、精度和聊天模板，依次启动普通解码、原生投机和项目投机三个服务配置。投机配置启用 logprobs，即在 `--speculative-config` 内设置 `"disable_logprobs": false`。 [vLLM 0.8.5 投机配置](https://github.com/vllm-project/vllm/blob/v0.8.5/vllm/config.py)
+
+下面以公开 test 集和并发 1 为例。`VLLM_MODEL_NAME` 取服务统一使用的模型名。切换服务配置后用 `--variant native` 或 `--variant project` 分别采集，输出路径也相应改为 `native_c1.json` 或 `project_c1.json`。使用并发 2 时，三种配置统一设置 `--concurrency 2` 并写入对应文件。
+
+```bash
+mkdir -p results/vllm-check
+python -m scripts.export_serving_workload > results/vllm-check/public_test.jsonl
+python -m scripts.vllm_token_check capture --variant ordinary --model "$VLLM_MODEL_NAME" \
+    --workload results/vllm-check/public_test.jsonl --concurrency 1 --repeats 3 \
+    --output results/vllm-check/ordinary_c1.json
+python -m scripts.vllm_token_check compare results/vllm-check/ordinary_c1.json \
+    results/vllm-check/project_c1.json --output results/vllm-check/ordinary_vs_project_c1.json
+```
+
+用同一条比较命令核对 `ordinary` 与 `native`、`native` 与 `project`，并为每组比较指定独立的输出文件。重放历史 `/v1/completions` 请求时，提供原请求的完整 `prompt`，并使用 `--route completion`。记录实际启用的停止设置，固定输出长度的实验按原协议选用 `--ignore-eos`。
+
+采集和比较失败时会保留对应样本、重复编号和错误，输出不一致时记录首个差异位置。正式计时沿用原始压测配置，逐 token 采集结果用于正确性验收。将采集文件、比较报告、启动参数和原始压测包交给成员 9。 [现有原始包索引](../presentation-data/sources.csv)
+
 ## 比较哪些方法
 
 | 标识 | 含义 |

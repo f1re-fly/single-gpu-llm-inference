@@ -1,4 +1,4 @@
-"""Capture actual output token IDs from a vLLM OpenAI-compatible server."""
+"""Capture and compare actual output token IDs from vLLM servers."""
 
 import argparse
 import json
@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from optimizer.experiments import digest, save_json
+from engine.comparison import first_difference
+from optimizer.experiments import digest, read_json, save_json
 
 
 ROUTES = {"chat": "/v1/chat/completions", "completion": "/v1/completions"}
@@ -114,6 +115,59 @@ def capture(args):
             "records": records}
 
 
+def index_capture(capture_result, expected):
+    records = {}
+    for record in capture_result["records"]:
+        key = record["id"], record["repeat"]
+        if type(record["repeat"]) is not int or key not in expected or key in records:
+            raise ValueError(f"Unexpected or duplicate sample/repeat in capture: {key}")
+        if "error" not in record:
+            tokens = record["token_ids"]
+            if not isinstance(tokens, list) or any(type(token) is not int or token < 0 for token in tokens):
+                raise ValueError(f"Invalid output token IDs for {key}")
+            if not isinstance(record["finish_reason"], str) or not record["finish_reason"]:
+                raise ValueError(f"Missing finish reason for {key}")
+        records[key] = record
+    return records
+
+
+def compare_captures(reference, candidate):
+    if reference["schema"] != 1 or candidate["schema"] != 1 or reference["protocol"] != candidate["protocol"]:
+        raise ValueError("Captures must use the same vLLM version, model, workload and request settings")
+    protocol = reference["protocol"]
+    jobs = [(sample_id, repeat) for repeat in range(protocol["repeats"]) for sample_id in protocol["sample_ids"]]
+    expected = set(jobs)
+    if not jobs or len(expected) != len(jobs):
+        raise ValueError("Capture plan must have nonempty, unique sample/repeat pairs")
+    reference_records = index_capture(reference, expected)
+    candidate_records = index_capture(candidate, expected)
+    exact = 0
+    issues = []
+    for sample_id, repeat in jobs:
+        key = sample_id, repeat
+        left = reference_records.get(key)
+        right = candidate_records.get(key)
+        job = {"id": sample_id, "repeat": repeat}
+        if left is None or right is None:
+            issues.append({**job, "status": "missing", "reference_present": left is not None,
+                           "candidate_present": right is not None})
+        elif "error" in left or "error" in right:
+            issues.append({**job, "status": "request_error", "reference_error": left.get("error"),
+                           "candidate_error": right.get("error")})
+        else:
+            different_at = first_difference(left["token_ids"], right["token_ids"])
+            left_stop = (left["finish_reason"], left.get("stop_reason"))
+            right_stop = (right["finish_reason"], right.get("stop_reason"))
+            if different_at is None and left_stop == right_stop:
+                exact += 1
+            else:
+                issues.append({**job, "status": "mismatch", "first_difference": different_at,
+                               "reference_request_id": left["request_id"], "candidate_request_id": right["request_id"],
+                               "reference_finish": left_stop, "candidate_finish": right_stop})
+    return {"reference": reference["variant"], "candidate": candidate["variant"], "protocol": protocol,
+            "complete": not issues, "expected_pairs": len(jobs), "exact_pairs": exact, "issues": issues}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -129,14 +183,25 @@ def main():
     collect.add_argument("--ignore-eos", action="store_true")
     collect.add_argument("--timeout", type=positive_int, default=180)
     collect.add_argument("--output", type=Path, required=True)
+    compare = commands.add_parser("compare", help="Compare two paired captures")
+    compare.add_argument("reference", type=Path)
+    compare.add_argument("candidate", type=Path)
+    compare.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.output.resolve() == args.workload.resolve():
-        parser.error("The output path must differ from the input workload")
+    inputs = (args.workload,) if args.command == "capture" else (args.reference, args.candidate)
+    if any(args.output.resolve() == source.resolve() for source in inputs):
+        parser.error("The output path must differ from input paths")
     try:
-        result = capture(args)
+        if args.command == "capture":
+            result = capture(args)
+        else:
+            result = compare_captures(read_json(args.reference), read_json(args.candidate))
         save_json(args.output, result)
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
+    if args.command == "compare":
+        print(f"Matched {result['exact_pairs']}/{result['expected_pairs']} pairs: {args.output}")
+        return int(not result["complete"])
     errors = sum("error" in record for record in result["records"])
     print(f"Captured {len(result['records'])} requests with {errors} errors: {args.output}")
     return int(errors != 0)
