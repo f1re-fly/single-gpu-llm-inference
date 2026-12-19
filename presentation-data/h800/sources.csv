@@ -1,0 +1,11 @@
+role,file,sha256,members
+workload_and_config,H800Bench.zip,d51e7368e0672589c03f070162653a9fb1a66d32a8237e9c92c08e91f387e41c,"data/{mixed.jsonl,paired.jsonl,replay.json,sources/*} | __main__.py"
+workload_and_config,H800Draft.zip,c90cb2a87432ac9b8eda5263a6ffbb5eabcae3c4bb59cc7276bc387c6ca8bae3,"data/{mixed.jsonl,paired.jsonl,replay.json,sources/*} | __main__.py"
+baseline_mixed,baseline-20261219T080200629120Z.zip,1969a621e0d1ebae62624f363ef66efe1a63dc3d9a7edcb7a0b5c81d3b96a808,environment.json | requests.jsonl | summary.json | protocol.json | server_metrics.json
+baseline_paired,baseline-20261219T080651448255Z.zip,500649df3a8e3333962ae20363b71514a4624b5138febffa3e050301bc5adcff,environment.json | requests.jsonl | summary.json | protocol.json | server_metrics.json
+ngram_mixed,ngram-20261219T085204481842Z.zip,78cf5112ca102853369ac25b31a0313e052b21d3896792820dc0f1f256a3c3c1,environment.json | requests.jsonl | summary.json | protocol.json | server_metrics.json
+ngram_paired,ngram-20261219T085519091928Z.zip,634e0a0a6b02120abd877b2a8979114b4238197d9401b31189febb8917973d63,environment.json | requests.jsonl | summary.json | protocol.json | server_metrics.json
+draft_model_both,draft-run-20261219T130903196161Z.zip,a3bd62e8745cceebb17da15c0e0c99673c4168cb87daf07f6411d2c7c96afa97,environment.json | launch.json | mixed/ and paired/ each with requests.jsonl | summary.json | protocol.json | server_metrics.json
+ngram_groups,group-20261219T120550914033Z.json,a975096bdcae3af8fb593f74eaf663e0714f5386e076adf669d38ce8c59bac12,
+ngram_geology,geology-20261219T120842787384Z.json,bf1bd7e90708404e3586b0617b0bcdc8d1e9e6a6720078eec23e152eb995df44,
+baseline_geology,geology-20261219T124059379149Z.json,e70a50aed3d7756e75d0fcef1721c5be986418c12ba76850a775b09f929fcf47,

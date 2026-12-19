@@ -1,0 +1,89 @@
+{
+  "date_utc": "2026-12-19",
+  "gpu": "NVIDIA H800",
+  "gpu_count": 1,
+  "driver": "580.65.06",
+  "memory_MiB": 81559,
+  "vllm": "0.23.0",
+  "endpoint": "/v1/chat/completions",
+  "split": "test",
+  "concurrency": 1,
+  "rounds": 3,
+  "prefix_cache": false,
+  "max_model_len": 8192,
+  "max_tokens": 192,
+  "settings": {
+    "model": "Qwen2.5-32B-Instruct",
+    "temperature": 0.0,
+    "n": 1,
+    "top_p": 1.0,
+    "repetition_penalty": 1.05,
+    "presence_penalty": 0,
+    "frequency_penalty": 0,
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "return_token_ids": true
+  },
+  "warmups_excluded": [
+    "请用一句话解释程序的运行时间和空间复杂度。",
+    "Copy only the passage after the marker, exactly as written.\n---\nTwo small birds landed on the fence. One hopped down to the path while the other looked for food in the grass."
+  ],
+  "orders": "../../data/h800/replay.json",
+  "ngram_bench_preset": {
+    "method": "ngram",
+    "num_speculative_tokens": 4,
+    "prompt_lookup_min": 2,
+    "prompt_lookup_max": 5
+  },
+  "draft_model_launch": {
+    "method": "draft_model",
+    "model": "Qwen2.5-0.5B-Instruct",
+    "num_speculative_tokens": 4
+  },
+  "draft_launch_flags": [
+    "--tensor-parallel-size",
+    "1",
+    "--dtype",
+    "bfloat16",
+    "--max-model-len",
+    "8192",
+    "--max-num-seqs",
+    "1",
+    "--gpu-memory-utilization",
+    "0.90",
+    "--no-enable-prefix-caching",
+    "--enforce-eager"
+  ],
+  "draft_alignment": {
+    "files": {
+      "config.json": "97d5fb509b467afa82081042e9cd2895279c30bc24e16122dc00a04c1332fa9d",
+      "generation_config.json": "e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6",
+      "merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+      "model.safetensors": "c03ecbca4ce2e84664d767f01407d7d5661f91ab7969c5904de04d42a2ee9b63",
+      "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+      "tokenizer_config.json": "5b5d4f65d0acd3b2d56a35b56d374a36cbc1c8fa5cf3b3febbbfabf22f359583",
+      "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+    },
+    "greedy_only": true,
+    "input_rows": 151936,
+    "method": "duplicate_last_unused_embedding_row",
+    "new_rows": 128,
+    "padded_rows": 152064,
+    "repeated_unmapped_row": 151935,
+    "source_sha256": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "valid_ids": 151665
+  },
+  "workload_sha256": {
+    "mixed.jsonl": "e70da359c22243ecd1f58bf4527f6fdc9d5227507bc4c89a2392a5bc00bf04d1",
+    "paired.jsonl": "96a32543e55d16788f2f91b31f93ecf291eaec82d38bfef9aec050a1631409d8",
+    "replay.json": "aff1cdb70d2d1dc6f5d44b76b0e02fa4a8d77a1ee327b73e14946c8ae02f3470",
+    "sources/public-source.md": "9d5b6e1e7baa2d5041c845393307a72f95eab2bd7b53d77abd2893952b795dc7",
+    "sources/HumanEval-LICENSE.txt": "bcba3de214851cce46ed5af42d6698044616eeace887c3231bc7a20474ab639e"
+  },
+  "protocol_sha256": {
+    "mixed": "d2c2b92ab9b159b249b7ee50b2b46f490567a8cdf4d68329a516341b3d6fbeb2",
+    "paired": "f62f961c21f967957f814b45122ca09bb5961ccc7714b28c4c458a2ae6769946"
+  }
+}

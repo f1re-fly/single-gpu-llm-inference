@@ -1,0 +1,250 @@
+{
+  "ngram_group_probe": {
+    "status": "CHECK",
+    "rounds": 1,
+    "totals": {
+      "mixed": {
+        "measured_one_round": [
+          363,
+          1452,
+          354
+        ],
+        "earlier_three_rounds": [
+          1089,
+          4356,
+          1062
+        ],
+        "matches_three_rounds": true
+      },
+      "paired": {
+        "measured_one_round": [
+          565,
+          2260,
+          1507
+        ],
+        "earlier_three_rounds": [
+          1695,
+          6780,
+          4521
+        ],
+        "matches_three_rounds": true
+      }
+    },
+    "counter_order": [
+      "num_drafts",
+      "num_draft_tokens",
+      "num_accepted_tokens"
+    ],
+    "groups": [
+      {
+        "suite": "mixed",
+        "group": "code",
+        "prompts": 4,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 68,
+        "num_draft_tokens": 272,
+        "num_accepted_tokens": 61,
+        "acceptance": 0.22426470588235295,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "paired",
+        "group": "copy/distinct",
+        "prompts": 18,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 174,
+        "num_draft_tokens": 696,
+        "num_accepted_tokens": 688,
+        "acceptance": 0.9885057471264368,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "paired",
+        "group": "copy/repeated",
+        "prompts": 18,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 174,
+        "num_draft_tokens": 696,
+        "num_accepted_tokens": 688,
+        "acceptance": 0.9885057471264368,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "mixed",
+        "group": "math",
+        "prompts": 4,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 125,
+        "num_draft_tokens": 500,
+        "num_accepted_tokens": 153,
+        "acceptance": 0.306,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "mixed",
+        "group": "open_qa",
+        "prompts": 4,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 54,
+        "num_draft_tokens": 216,
+        "num_accepted_tokens": 29,
+        "acceptance": 0.13425925925925927,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "mixed",
+        "group": "retrieval",
+        "prompts": 4,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 14,
+        "num_draft_tokens": 56,
+        "num_accepted_tokens": 21,
+        "acceptance": 0.375,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "paired",
+        "group": "rewrite/distinct",
+        "prompts": 18,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 101,
+        "num_draft_tokens": 404,
+        "num_accepted_tokens": 62,
+        "acceptance": 0.15346534653465346,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "paired",
+        "group": "rewrite/repeated",
+        "prompts": 18,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 116,
+        "num_draft_tokens": 464,
+        "num_accepted_tokens": 69,
+        "acceptance": 0.14870689655172414,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      },
+      {
+        "suite": "mixed",
+        "group": "summary",
+        "prompts": 4,
+        "fingerprint": [
+          "vllm-0.23.0-nohash"
+        ],
+        "num_drafts": 102,
+        "num_draft_tokens": 408,
+        "num_accepted_tokens": 90,
+        "acceptance": 0.22058823529411764,
+        "flags": [
+          "服务指纹与原 N-gram 记录不同或不可用"
+        ]
+      }
+    ]
+  },
+  "geology": [
+    {
+      "mode": "ngram",
+      "status": "OK",
+      "id": "public-test-geology",
+      "fingerprint": [
+        "vllm-0.23.0-nohash"
+      ],
+      "tokens": 162,
+      "finish": "stop",
+      "prefix35_ok": true,
+      "token36": 279,
+      "same_with_logprobs": true,
+      "score36": [
+        {
+          "token": " the",
+          "logprob": -0.7903108596801758,
+          "bytes": [
+            32,
+            116,
+            104,
+            101
+          ]
+        },
+        {
+          "token": " from",
+          "logprob": -0.7903108596801758,
+          "bytes": [
+            32,
+            102,
+            114,
+            111,
+            109
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "baseline",
+      "status": "OK",
+      "id": "public-test-geology",
+      "fingerprint": [
+        "vllm-0.23.0-nohash"
+      ],
+      "tokens": 137,
+      "finish": "stop",
+      "prefix35_ok": true,
+      "token36": 504,
+      "same_with_logprobs": true,
+      "score36": [
+        {
+          "token": " from",
+          "logprob": -0.7243989109992981,
+          "bytes": [
+            32,
+            102,
+            114,
+            111,
+            109
+          ]
+        },
+        {
+          "token": " the",
+          "logprob": -0.8493989109992981,
+          "bytes": [
+            32,
+            116,
+            104,
+            101
+          ]
+        }
+      ]
+    }
+  ]
+}
