@@ -5,9 +5,12 @@ import hashlib
 import json
 import platform
 import statistics
+import subprocess
 import time
 from pathlib import Path
+from uuid import uuid4
 
+from experiments.checkpoints import track_attempt
 from engine.config import load_config
 from engine.comparison import first_difference
 from engine.generation import generate, prepare_inputs
@@ -109,7 +112,7 @@ def benchmark_plan(suite, config, records):
 
 def fingerprint(suite, config, records, root):
     sources = {}
-    for directory in ("engine", "optimizer"):
+    for directory in ("engine", "optimizer", "experiments"):
         for path in sorted((root / directory).glob("*.py")):
             sources[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
     sources["run_project.py"] = hashlib.sha256((root / "run_project.py").read_bytes()).hexdigest()
@@ -117,7 +120,7 @@ def fingerprint(suite, config, records, root):
 
 
 class Experiment:
-    def __init__(self, suite, config, records, root, output):
+    def __init__(self, suite, config, records, root, output, *, run_id=None):
         import torch
         import transformers
         from engine.loading import configure_numerics, load_runtime
@@ -130,7 +133,7 @@ class Experiment:
         model_files = {}
         for name, folder in (("target", config.target_model), ("draft", config.draft_model)):
             model_files[name] = {}
-            for filename in ("config.json", "generation_config.json", "tokenizer_config.json"):
+            for filename in ("config.json", "generation_config.json", "tokenizer_config.json", "tokenizer.json"):
                 model_files[name][filename] = hashlib.sha256((Path(folder) / filename).read_bytes()).hexdigest()
         self.metadata = {"fingerprint": self.identity, "torch": torch.__version__,
                          "transformers": transformers.__version__, "python": platform.python_version(),
@@ -149,10 +152,19 @@ class Experiment:
                          "timing_protocol": "Synchronized generation wall time, includes prefill and control, excludes loading/tokenization",
                          "data_note": suite.get("data_note", "数据集路径记录在本次运行清单的套件配置中。")}
         manifest = self.output / "manifest.json"
-        if manifest.exists() and read_json(manifest) != self.metadata:
+        previous = read_json(manifest) if manifest.exists() else {}
+        self.run_id = run_id or previous.get("run_id", uuid4().hex)
+        try:
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            commit = None
+        self.metadata.update(run_id=self.run_id, commit=previous.get("commit", commit),
+                             dev_ids=[r["id"] for r in records if r["split"] == "dev"])
+        if manifest.exists() and previous != self.metadata:
             raise ValueError("Existing output belongs to different code/config/data/environment. Use a new --output.")
         save_json(manifest, self.metadata)
-        self.runtime = load_runtime(config)
+        with track_attempt(self, {"phase": "load"}):
+            self.runtime = load_runtime(config)
         self.table = None
         self.best = None
 
@@ -191,12 +203,15 @@ class Experiment:
             tokens, rounds = result.token_ids, result.rounds
         synchronize(self.runtime.device)
         elapsed = time.perf_counter() - started
-        return {"tokens": tokens, "rounds": rounds, "seconds": elapsed,
+        return {"tokens": tokens, "rounds": rounds, "seconds": elapsed, "generation_ms": elapsed * 1000,
+                "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
                 "output_tokens": len(tokens), "tokens_per_second": len(tokens) / elapsed,
                 "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "resident_bytes": before,
                 "method": method, "B": B, "k": k, "profiled": profile}
 
     def measurement(self, row, method, B, k, repeat, phase, profile=False):
+        job = {"id": row["id"], "method": method, "B": B, "k": k, "repeat": repeat,
+               "phase": phase, "profiled": profile}
         key = digest([row["id"], method, B, k, repeat, phase])[:24]
         path = self.output / "records" / phase / f"{key}.json"
         if path.exists():
@@ -205,16 +220,26 @@ class Experiment:
                 raise ValueError("Record fingerprint mismatch")
             if not record["correct"]:
                 raise RuntimeError(f"Previous correctness failure: {path}. Fix the cause and use a new output directory.")
+            if record["run_id"] != self.run_id or any(record[field] != value for field, value in job.items()):
+                raise ValueError("Checkpoint job mismatch")
+            if record["tokens"] != record["reference_tokens"]:
+                raise ValueError("Checkpoint token mismatch")
             return record
+        with track_attempt(self, job):
+            return self._measure(row, job, path)
+
+    def _measure(self, row, job, path):
+        method, B, k = job["method"], job["B"], job["k"]
+        phase, repeat, profile = job["phase"], job["repeat"], job["profiled"]
         inputs = prepare_inputs(self.runtime, row["prompt"])
         reference = self.execute(inputs, "ordinary")["tokens"]
         for _ in range(self.suite["warmups"]):
             self.execute(inputs, method, B, k)
         print(f"[{phase}] {row['id']} {method} B={B} k={k} repeat={repeat}", flush=True)
         result = self.execute(inputs, method, B, k, profile)
-        record = {**result, "id": row["id"], "split": row["split"], "task": row.get("task", "unknown"),
-                  "input_tokens": inputs["input_ids"].shape[1], "repeat": repeat,
-                  "phase": phase, "fingerprint": self.identity,
+        record = {**job, **result, "run_id": self.run_id, "split": row["split"], "task": row.get("task", "unknown"),
+                  "finish_reason": "length" if len(result["tokens"]) == self.config.max_new_tokens else "eos",
+                  "input_tokens": inputs["input_ids"].shape[1], "fingerprint": self.identity,
                   "correct": result["tokens"] == reference, "reference_tokens": reference,
                   "first_difference": first_difference(reference, result["tokens"])}
         save_json(path, record)
@@ -232,9 +257,29 @@ class Experiment:
             self.measurement(row, "switch_check", self.suite["budgets"][0],
                              max(self.suite["ks"]), 0, "smoke")
 
+    def _switch_sample(self, row, confirmed, old, new, repeat):
+        job = {"phase": "switch", "id": row["id"], "old_B": old, "new_B": new, "repeat": repeat,
+               "run_id": self.run_id, "fingerprint": self.identity}
+        path = self.output / "records" / "switch" / f"{digest(job)}.json"
+        if path.exists():
+            record = read_json(path)
+            if any(record[field] != value for field, value in job.items()):
+                raise ValueError("Switch checkpoint mismatch")
+            return record["switch_ms"]
+        with track_attempt(self, job):
+            from optimizer.cache import DraftCache, switch_budget
+            from optimizer.generation import synchronize
+            session = DraftCache(self.runtime.draft, old, self.suite["sinks"])
+            session.prefill(confirmed)
+            synchronize(self.runtime.device)
+            started = time.perf_counter()
+            replacement, _ = switch_budget(session, confirmed, new)
+            synchronize(self.runtime.device)
+            elapsed = (time.perf_counter() - started) * 1000
+            save_json(path, {**job, "switch_ms": elapsed})
+            return elapsed
+
     def calibrate(self):
-        from optimizer.cache import DraftCache, switch_budget
-        from optimizer.generation import synchronize
         dev = [r for r in self.records if r["split"] == "dev"]
         measurements, timings = [], {}
         for row in dev:
@@ -254,16 +299,8 @@ class Experiment:
                 for new in self.suite["budgets"]:
                     if old == new:
                         continue
-                    samples = []
-                    for _ in range(self.suite["repeats"]):
-                        session = DraftCache(self.runtime.draft, old, self.suite["sinks"])
-                        session.prefill(confirmed)
-                        synchronize(self.runtime.device)
-                        started = time.perf_counter()
-                        replacement, _ = switch_budget(session, confirmed, new)
-                        synchronize(self.runtime.device)
-                        samples.append((time.perf_counter() - started) * 1000)
-                        del replacement, session
+                    samples = [self._switch_sample(row, confirmed, old, new, repeat)
+                               for repeat in range(self.suite["repeats"])]
                     switches.append({"old_B": old, "new_B": new, "bucket": bucket(len(confirmed)),
                                      "switch_ms": statistics.median(samples)})
         self.table = CostTable.fit(measurements, switches, {"fingerprint": self.identity, "fit_split": "dev"})
