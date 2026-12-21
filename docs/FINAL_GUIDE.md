@@ -121,3 +121,36 @@ python -m scripts.verify_run_archives --archive-dir results/member8-vllm/archive
 正式耗时包含生成期间的 prefill、草稿、校验、调度与重建，不包含加载和分词。逐轮同步只用于开发集标定；正式测试不逐轮同步计时，但切换计时本身仍同步。现阶段不测 TTFT、能耗、并发或服务排队延迟。完整 Python 原型可能受 CPU 调度和同步限制，缓存更小也不保证更快。
 
 新增代码改变后需重新标定和运行；归档原始结果并记录对应提交。共享给组员的是代码和实验记录，不上传模型、虚拟环境或账号凭据。平台缓存盘停止后会清理，结果应及时下载备份。
+
+## 成员 8 的完整缓存开发集对照
+
+从仓库根目录执行。默认使用 configs/project.json 的模型配置和六条开发集输入。若模型位于另一目录，可用 --models 指定含 target 和 draft 子目录的父目录。每个子目录需包含本地权重、模型与生成配置、tokenizer.json 和 tokenizer_config.json。
+
+```bash
+python -m experiments.dev --suite configs/project.json
+python -m scripts.dev_summary results/dev/RUN_ID
+python -m experiments.dev --suite configs/project.json --resume RUN_ID
+```
+
+将命令中的 `RUN_ID` 替换为首次启动时打印的目录名。续跑需保留原来的 `--models`、`--suite` 和 `--output` 参数。一个目录同时只运行一个进程。代码、配置、环境或输入变化时另起一次运行。原有九方法入口继续使用显式指定的输出目录，每个新目录的清单会生成独立 run_id。旧版清单仍可离线查看，不能混入新版记录。
+
+队列只取 dev，按样本和重复轮次交替 k 的顺序。每项先运行普通贪心参考，再按 warmups 预热，最后进行一次独立计时。计时边界沿用 Experiment.execute 的 CUDA 同步，包含 prefill 和整个生成过程。默认两个 k 各测 6 × 3 次，不能用这组数据推断相对普通解码的加速比。
+
+- `manifest.json` 保存启动提交、代码与输入指纹、环境、模型配置和分词器哈希。模型权重需自行固定版本。
+- `records/dev_full/` 以样本、方法、B、k、重复号和阶段区分记录。原始 token、参考 token 和逐轮日志保存在同一条记录中。发现 token 不一致时保留现场并停止。
+- `failures/` 单独保存加载、测量或切换时的异常和键盘中断。重试成功仍保留历史。进程被强制终止时可能没有异常日志，未写完的临时文件不会被计入。
+- `scripts.dev_summary` 从原始记录重算已完成和待跑任务。只有完整、正确的配对才输出各 k 的总生成时间、总输出 token 除以总秒数、最大峰值分配显存。缺项或错误时退出码非零。
+- 正式套件的开发集切换标定按输入、旧预算、新预算和重复号写入 `records/switch/`，恢复后从各次原始耗时重算中位数。查看正式队列时，`--mode status` 同时列出历史异常和当前缺项。
+
+本地模拟中断与恢复可运行 `python -m unittest discover -s tests -p test_experiment_resume.py`。
+
+### 开发集验收记录
+
+运行 `38d49602f7ec426ebdca8e0a445e0031` 使用提交 `879f1d9`、默认合成开发集、RTX 4060 Laptop GPU、WSL、PyTorch 2.6.0+cu124 和 Transformers 4.51.3。Qwen2.5-1.5B-Instruct（989aa79）和 0.5B-Instruct（7ae5576）均使用 FP16。首次加载缺少 Accelerate，安装 1.6.0 后沿用同一运行 ID，保留加载失败记录。36 项均与普通解码逐 token 一致，无待跑项。每项预热一次，输出均达到 64 token 上限。
+
+| k | 实测次数 | 输出 token 总数 | 总生成时间（秒） | 吞吐量（token/s） |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 18 | 1152 | 34.248 | 33.64 |
+| 4 | 18 | 1152 | 43.340 | 26.58 |
+
+这组结果只覆盖本机完整缓存开发集。公开负载的 FP16 和目标 FP32 套件各核对了 324 个正式任务的排程，未在本轮执行这两套正式测速。

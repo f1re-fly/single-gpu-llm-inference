@@ -13,7 +13,7 @@
 | 5 联合调度 | 程煜 | `feature/joint-controller` | 开发中 | 1、4、6 |
 | 6 预算重建 | 待填写 | `feature/cache-rebuild` | 待认领 | 1、2、9 |
 | 7 数据与正确性 | 待填写 | `feature/validation` | 待认领 | 1、2、8 |
-| 8 实验调度统计 | 待填写 | `feature/experiment-runner` | 待认领 | 3、7、9 |
+| 8 实验调度统计 | petrichor | `feature/experiment-runner` | [已完成](FINAL_GUIDE.md#成员-8-的完整缓存开发集对照) | 3、7、9 |
 | 9 测量与诊断 | 待填写 | `feature/profiling` | 待认领 | 6、8 |
 
 ## 成员 1：固定配置的逐轮生成入口

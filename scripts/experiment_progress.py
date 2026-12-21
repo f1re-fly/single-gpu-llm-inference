@@ -19,6 +19,8 @@ def benchmark_progress(output):
             key = record["id"], record["method"], record["repeat"]
             if record["fingerprint"] != manifest["fingerprint"]:
                 raise ValueError("record fingerprint differs from manifest")
+            if record.get("run_id") != manifest.get("run_id"):
+                raise ValueError("record run ID differs from manifest")
             if record["profiled"] is not False or record.get("phase", "benchmark") != "benchmark":
                 raise ValueError("not a timed benchmark record")
             if type(record["repeat"]) is not int or key not in expected_keys:
@@ -55,6 +57,8 @@ def benchmark_progress(output):
 
     return {
         "fingerprint": manifest["fingerprint"],
+        "run_id": manifest.get("run_id"),
+        "attempt_failures": [read_json(path) for path in sorted((output / "failures").glob("*.json"))],
         "complete": passed == len(expected) and not invalid,
         "expected_runs": len(expected),
         "passed_runs": passed,
